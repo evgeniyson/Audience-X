@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import type { FilterResult } from '../../lib/filter'
-import { AGE_GROUPS } from '../../lib/filter'
+import type { FilterResult } from '../../engine/store'
+import { DEVICE_CODES } from '../../engine/store'
+import { AGE_GROUPS, DEVICE_LABEL, RELATION_LABEL } from '../../lib/filterUtils'
 import { GENDERS, GENDER_META, SINGLE_SERIES } from '../../lib/meta'
 import { NAME_BY_ID } from '../../data/names'
 import { formatNumber, plural } from '../../lib/text'
@@ -129,6 +130,7 @@ export function StatsPanel({ result, total }: Props) {
   const s = result.stats
   const known = s.ageGroups.reduce((a, b) => a + b, 0)
   const avg = known ? Math.round(s.ageSum / known) : undefined
+  const av = result.availability
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
@@ -136,9 +138,37 @@ export function StatsPanel({ result, total }: Props) {
         <Tile label="Средний возраст" value={avg !== undefined ? `${avg}` : '—'} sub={avg !== undefined ? plural(avg, ['год', 'года', 'лет']) : 'нет данных'} />
         <Tile label="Женщин" value={`${pct(s.gender.female, result.count)}%`} sub={`мужчин ${pct(s.gender.male, result.count)}%`} />
         <Tile label="Закрытых профилей" value={`${pct(s.privateCount, result.count)}%`} sub={formatNumber(s.privateCount)} />
+        {av.lastSeen && <Tile label="Были в сети за сутки" value={formatNumber(s.lastSeen[0])} sub={`${pct(s.lastSeen[0], result.count)}% найденных`} />}
+        {av.birthday && <Tile label="ДР на этой неделе" value={formatNumber(s.birthdaysWeek)} sub="повод поздравить" />}
       </div>
       <GenderBar result={result} />
       <AgeChart result={result} />
+ {av.lastSeen && (
+        <BarList
+          title="Последний визит"
+          rows={(['Сегодня', 'За неделю', 'За месяц', 'За год', 'Давно', 'Неизвестно'] as const).map((l, k) => [l, s.lastSeen[k]] as [string, number]).filter(([, v]) => v > 0)}
+        />
+      )}
+      {av.device && (
+        <BarList
+          title="Устройства"
+          rows={DEVICE_CODES.slice(1)
+            .map((d, k) => [DEVICE_LABEL[d!], s.devices[k + 1]] as [string, number])
+            .filter(([, v]) => v > 0)
+            .sort((a, b) => b[1] - a[1])}
+        />
+      )}
+      {av.relation && s.relations.slice(1).some(Boolean) && (
+        <BarList
+          title="Семейное положение"
+          rows={s.relations
+            .map((v, code) => [RELATION_LABEL[code], v] as [string, number])
+            .slice(1)
+            .filter(([, v]) => v > 0)
+            .sort((a, b) => b[1] - a[1])}
+        />
+      )}
+      {av.occupation && <BarList title="Работа и учёба" rows={s.occupations} />}
       <BarList title="Частые имена" rows={s.names.map(([id, c]) => [NAME_BY_ID.get(id)!.canonical, c, GENDER_META[NAME_BY_ID.get(id)!.gender].color])} />
       <BarList title="Города" rows={s.cities.map(([c, n]) => [c, n])} />
     </div>

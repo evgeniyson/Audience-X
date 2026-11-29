@@ -1,4 +1,4 @@
-import type { Account, Gender, RawFollower } from '../types'
+import type { Account, DeviceGroup, Gender, RawFollower } from '../types'
 import { Rng } from '../lib/rng'
 import { hashString, plural, translit } from '../lib/text'
 import { EN_SURNAMES, NAMES, SURNAMES, feminineSurname, type NameEntry } from './names'
@@ -80,6 +80,20 @@ export const DEMO_ACCOUNTS: Account[] = [
     hue: 140,
   },
   {
+    username: 'moscow.afisha',
+    fullName: 'Афиша Москвы · куда сходить',
+    category: 'Городской паблик',
+    bio: 'Концерты, выставки, бары и кофейни — каждый день',
+    city: 'Москва',
+    followersCount: 240000,
+    followingCount: 12,
+    postsCount: 15400,
+    isVerified: true,
+    isDemo: true,
+    platform: 'demo',
+    hue: 265,
+  },
+  {
     username: 'flower.lab',
     fullName: 'Flower Lab · цветы',
     category: 'Цветочная мастерская',
@@ -114,6 +128,33 @@ const NICK_ACCOUNTS: Array<[string, string]> = [
   ['street.photo', 'Street Photo'], ['hello.world', ''], ['night_owl', '🦉'], ['retro.wave', 'Retro'],
   ['brunch.time', 'Brunch Time'], ['vinyl.lover', ''], ['plants.mom', '🌿'], ['espresso.shot', 'Espresso'],
 ]
+
+const COUNTRY_BY_CITY: Record<string, string> = { Тбилиси: 'Грузия', Ереван: 'Армения', Минск: 'Беларусь', Алматы: 'Казахстан' }
+
+const WORK = ['Яндекс', 'Сбер', 'Т-Банк', 'VK', 'Ozon', 'Wildberries', 'МТС', 'Авито', 'Kaspersky', 'Аэрофлот', 'Фриланс', 'Своё дело', 'Школа №57', 'Больница №1', 'Кофейня Cofe Cafe']
+const UNIVERSITIES = ['МГУ', 'ВШЭ', 'МФТИ', 'СПбГУ', 'РУДН', 'МГИМО', 'Бауманка', 'РАНХиГС', 'КФУ', 'УрФУ']
+const DEVICES: Array<[DeviceGroup, number]> = [['android', 0.46], ['ios', 0.34], ['mobile-web', 0.06], ['desktop', 0.14]]
+
+/** Дополнительные «профильные» поля, как во ВКонтакте: устройство, визит, работа/учёба, семейное положение, ДР. */
+function extras(rng: Rng, now: number, age: number | undefined, kind: Gender) {
+  const daysAgo = rng.chance(0.35) ? rng.next() * 1 : rng.chance(0.6) ? rng.next() * 30 : rng.next() * 700
+  const lastSeen = rng.chance(0.92) ? now - Math.round(daysAgo * 86_400_000) : undefined
+  const device = lastSeen ? rng.weighted(DEVICES, ([, w]) => w)[0] : undefined
+  let occupation: string | undefined
+  let occupationType: RawFollower['occupationType']
+  if (kind !== 'unknown' && rng.chance(0.32)) {
+    const student = age !== undefined && age < 23 ? rng.chance(0.75) : rng.chance(0.1)
+    occupation = student ? rng.pick(UNIVERSITIES) : rng.pick(WORK)
+    occupationType = student ? 'university' : 'work'
+  }
+  let relation: number | undefined
+  if (kind !== 'unknown' && rng.chance(0.38)) {
+    const young = age !== undefined && age < 25
+    relation = rng.weighted([1, 2, 3, 4, 5, 6, 7, 8], (r) => ({ 1: young ? 5 : 3, 2: 3, 3: 0.6, 4: young ? 1 : 5, 5: 1, 6: 1.5, 7: 1, 8: 1 })[r] ?? 1)
+  }
+  const bd = kind !== 'unknown' && rng.chance(0.85) ? { birthDay: rng.int(1, 28), birthMonth: rng.int(1, 12) } : {}
+  return { lastSeen, device, occupation, occupationType, relation, ...bd }
+}
 
 const EMOJI = ['🌸', '✨', '☕️', '🌿', '🤍', '🦋', '🌙', '🔥', '⚡️', '🎧']
 
@@ -210,6 +251,7 @@ function generateOne(rng: Rng, i: number, profile: AudienceProfile, now: number,
     isVerified: rng.chance(0.003),
     hasAvatar: rng.chance(0.88),
     city,
+    country: city ? (COUNTRY_BY_CITY[city] ?? 'Россия') : undefined,
     followedAt,
     followers,
     following,
@@ -221,7 +263,8 @@ function generateOne(rng: Rng, i: number, profile: AudienceProfile, now: number,
     while (used.has(username)) username = `${nick}_${rng.int(100, 9999)}`
     used.add(username)
     const bio = rng.pick(BIO_COMMON)
-    return { ...base, username, fullName: title, bio, age: rng.chance(0.15) ? sampleAge(rng, profile) : undefined }
+    const nickAge = rng.chance(0.15) ? sampleAge(rng, profile) : undefined
+    return { ...base, username, fullName: title, bio, age: nickAge, ...extras(rng, now, nickAge, 'unknown') }
   }
 
   const foreign = rng.chance(0.05)
@@ -259,7 +302,7 @@ function generateOne(rng: Rng, i: number, profile: AudienceProfile, now: number,
   if (ageInBio) bio = bio ? `${bio} · ${ageBioSnippet(rng, age)}` : ageBioSnippet(rng, age)
   if (city && bio && rng.chance(0.15)) bio += ` · ${city}`
 
-  return { ...base, username, fullName, bio, age: ageKnown ? age : undefined }
+  return { ...base, username, fullName, bio, age: ageKnown ? age : undefined, ...extras(rng, now, age, kind) }
 }
 
 export function demoAccountFor(username: string): Account {
@@ -284,10 +327,10 @@ export function demoAccountFor(username: string): Account {
 }
 
 /** Генерирует подписчиков порциями — так интерфейс показывает прогресс и не подвисает. */
-export async function* generateFollowers(account: Account, chunk = 2000, signal?: AbortSignal): AsyncGenerator<RawFollower[]> {
+export async function* generateFollowers(account: Account, chunk = 2000, signal?: AbortSignal, delayMs = 70, limit = 300_000): AsyncGenerator<RawFollower[]> {
   const rng = new Rng(hashString(account.username) ^ 0x9e3779b9)
   const profile = profileFor(account, rng)
-  const total = Math.min(account.followersCount, 50_000)
+  const total = Math.min(account.followersCount, limit)
   const now = Date.now()
   const used = new Set<string>()
   for (let start = 0; start < total; start += chunk) {
@@ -297,6 +340,6 @@ export async function* generateFollowers(account: Account, chunk = 2000, signal?
     for (let i = start; i < end; i++) batch.push(generateOne(rng, i, profile, now, used))
     yield batch
     // Имитация сетевой подгрузки страницами.
-    await new Promise((r) => setTimeout(r, 70))
+    await new Promise((r) => setTimeout(r, delayMs))
   }
 }

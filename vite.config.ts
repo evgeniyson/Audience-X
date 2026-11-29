@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
  * Локально (npm run dev) те же обработчики подключаются к dev-серверу Vite.
  */
 function localApi(): Plugin {
-  const ROUTES = /^\/api\/(vk\/resolve|vk\/members|health)$/
+  const ROUTES = /^\/api\/(vk\/resolve|vk\/members|vk\/ids|health)$/
   return {
     name: 'local-api',
     configureServer(server) {

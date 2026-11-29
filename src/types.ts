@@ -1,12 +1,15 @@
 export type Gender = 'female' | 'male' | 'unknown'
 
-/** Откуда взялся возраст: из данных источника (CRM, импорт) или распознан в био. */
+/** Откуда взялся возраст: из данных источника (CRM, импорт, VK) или распознан в био. */
 export type AgeSource = 'data' | 'bio'
 
 /** Как определили пол. */
 export type GenderSource = 'data' | 'first-name' | 'surname' | 'username' | 'none'
 
 export type Platform = 'demo' | 'vk' | 'import'
+
+/** С какого устройства человек заходил последний раз. */
+export type DeviceGroup = 'ios' | 'android' | 'mobile-web' | 'desktop'
 
 export interface Account {
   platform: Platform
@@ -27,9 +30,9 @@ export interface Account {
   photoUrl?: string
   /** Ссылка на страницу аккаунта/сообщества. */
   profileUrl?: string
-  /** Id в источнике (например, числовой id сообщества VK). */
+  /** Id в источнике, например `group:123` или `user:1`. */
   sourceId?: string
-  /** Сколько подписчиков реально можно загрузить (лимит приложения). */
+  /** Сколько подписчиков максимум можно загрузить (лимит сервера). */
   loadLimit?: number
 }
 
@@ -43,9 +46,10 @@ export interface RawFollower {
   isVerified: boolean
   hasAvatar: boolean
   city?: string
+  country?: string
   /** Unix ms — когда подписался. */
   followedAt?: number
-  /** Возраст, если источник его знает (CRM, анкета, импорт). */
+  /** Возраст, если источник его знает (CRM, анкета, VK). */
   age?: number
   /** Пол, если источник его знает явно. */
   gender?: Gender
@@ -55,9 +59,22 @@ export interface RawFollower {
   photoUrl?: string
   /** Ссылка на профиль человека в источнике. */
   profileUrl?: string
+  /** Числовой id VK — для пересечения сообществ. */
+  vkId?: number
+  /** Семейное положение VK: 1…8. */
+  relation?: number
+  /** Unix ms — когда был(а) в сети последний раз. */
+  lastSeen?: number
+  device?: DeviceGroup
+  /** Место работы или учёбы. */
+  occupation?: string
+  occupationType?: 'work' | 'school' | 'university'
+  /** День и месяц рождения (известны, даже если год скрыт). */
+  birthDay?: number
+  birthMonth?: number
 }
 
-/** Подписчик после обогащения: распознаны пол, имя, возраст, подготовлен поисковый индекс. */
+/** Подписчик после обогащения: распознаны пол, имя, возраст. */
 export interface Follower extends RawFollower {
   index: number
   gender: Gender
@@ -65,15 +82,21 @@ export interface Follower extends RawFollower {
   genderSource: GenderSource
   /** Каноническое имя (например «Екатерина» для «Катя», «katya_s»). */
   firstName?: string
+  nameId?: number
   age?: number
   ageSource?: AgeSource
-  /** Нормализованная (латиница, нижний регистр) строка для поиска. */
-  searchKey: string
-  /** Id канонического имени для быстрого фильтра по имени. */
-  nameId?: number
+  /** Нормализованная строка для поиска (заполняется в движке). */
+  searchKey?: string
 }
 
-export type SortKey = 'relevance' | 'name' | 'age-asc' | 'age-desc' | 'recent'
+export type SortKey = 'relevance' | 'name' | 'age-asc' | 'age-desc' | 'recent' | 'online' | 'popular'
+
+/** Пересечение с другим сообществом: «тоже состоят» или «не состоят». */
+export interface Overlap {
+  sourceId: string
+  title: string
+  mode: 'in' | 'out'
+}
 
 export interface Filters {
   query: string
@@ -85,10 +108,21 @@ export interface Filters {
   /** Id канонических имён (из словаря). Пусто — любые. */
   nameIds: number[]
   cities: string[]
+  countries: string[]
+  relations: number[]
+  devices: DeviceGroup[]
+  /** Был(а) в сети за последние N дней; 0 — неважно. */
+  lastSeenWithinDays: number
+  occupations: string[]
+  /** День рождения в ближайшие N дней; 0 — неважно. */
+  birthdayWithinDays: number
+  /** Минимум подписчиков у самого человека; 0 — неважно. */
+  minFollowers: number
   privacy: 'all' | 'public' | 'private'
   withAvatarOnly: boolean
   /** Подписался за последние N дней; 0 — без ограничений. */
   followedWithinDays: number
+  overlaps: Overlap[]
   sort: SortKey
 }
 
@@ -103,8 +137,19 @@ export const DEFAULT_FILTERS: Filters = {
   includeUnknownAge: true,
   nameIds: [],
   cities: [],
+  countries: [],
+  relations: [],
+  devices: [],
+  lastSeenWithinDays: 0,
+  occupations: [],
+  birthdayWithinDays: 0,
+  minFollowers: 0,
   privacy: 'all',
   withAvatarOnly: false,
   followedWithinDays: 0,
+  overlaps: [],
   sort: 'relevance',
 }
+
+export type GalaxyLayout = 'galaxy' | 'cities' | 'age' | 'activity'
+export type GalaxyColor = 'gender' | 'age' | 'city' | 'activity'

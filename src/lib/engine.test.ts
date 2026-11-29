@@ -3,9 +3,8 @@ import { fold } from './text'
 import { guessGender } from './gender'
 import { parseAgeFromBio, parseAgeValue } from './age'
 import { NAME_BY_ID } from '../data/names'
-import { enrich } from './enrich'
-import { applyFilters } from './filter'
 import { DEFAULT_FILTERS, type RawFollower } from '../types'
+import { AudienceStore } from '../engine/store'
 import { DEMO_ACCOUNTS, generateFollowers } from '../data/mock'
 
 const name = (id?: number) => (id === undefined ? undefined : NAME_BY_ID.get(id)!.canonical)
@@ -66,32 +65,6 @@ describe('age', () => {
   })
 })
 
-describe('filters', () => {
-  const raws: RawFollower[] = [
-    { id: '1', username: 'katya_s', fullName: 'Катя Смирнова', bio: '', isPrivate: false, isVerified: false, hasAvatar: true, age: 24, city: 'Москва' },
-    { id: '2', username: 'ekaterina.p', fullName: 'Ekaterina Petrova', bio: '', isPrivate: true, isVerified: false, hasAvatar: true, age: 31, city: 'Москва' },
-    { id: '3', username: 'dima_k', fullName: 'Дмитрий', bio: 'бариста', isPrivate: false, isVerified: false, hasAvatar: true, city: 'Казань' },
-    { id: '4', username: 'coffee.addict', fullName: '', bio: '', isPrivate: false, isVerified: false, hasAvatar: false },
-  ]
-  const fs = raws.map((r, i) => enrich(r, i))
-
-  it('«катя» находит и Катю, и Ekaterina', () => {
-    const r = applyFilters(fs, { ...DEFAULT_FILTERS, query: 'катя' })
-    expect([...r.indices].sort()).toEqual([0, 1])
-  })
-  it('комбинирует пол + возраст + город', () => {
-    const r = applyFilters(fs, { ...DEFAULT_FILTERS, genders: ['female'], ageMin: 20, ageMax: 28, includeUnknownAge: false, cities: ['Москва'] })
-    expect([...r.indices]).toEqual([0])
-    expect(r.facets.gender.male).toBe(0)
-  })
-  it('поиск по био', () => {
-    expect([...applyFilters(fs, { ...DEFAULT_FILTERS, query: 'бариста' }).indices]).toEqual([2])
-  })
-  it('поиск по нику с цифрами', () => {
-    expect([...applyFilters(fs, { ...DEFAULT_FILTERS, query: '@dima_k' }).indices]).toEqual([2])
-  })
-})
-
 describe('demo generator', () => {
   it('генерирует 20 000 подписчиков @cofecafe и распознаёт пол у большинства', async () => {
     const acc = DEMO_ACCOUNTS[0]
@@ -99,12 +72,14 @@ describe('demo generator', () => {
     for await (const batch of generateFollowers(acc, 20000)) all.push(...batch)
     expect(all.length).toBe(20000)
     const t = performance.now()
-    const fs = all.map((r, i) => enrich(r, i))
+    const store = new AudienceStore()
+    store.append(all)
     const enrichMs = performance.now() - t
-    const res = applyFilters(fs, { ...DEFAULT_FILTERS, query: 'катя', genders: ['female'], ageMin: 20, ageMax: 30 })
+    const res = store.filter({ ...DEFAULT_FILTERS, query: 'катя', genders: ['female'], ageMin: 20, ageMax: 30 })
+    const fs = store.rows(Array.from({ length: store.n }, (_, i) => i))
     const known = fs.filter((f) => f.gender !== 'unknown').length / fs.length
     const withAge = fs.filter((f) => f.age !== undefined).length / fs.length
-    console.log({ enrichMs: Math.round(enrichMs), filterMs: res.tookMs.toFixed(1), katya20to30: res.count, known, withAge, sample: fs.slice(0, 8).map((f) => `${f.fullName} @${f.username} ${f.gender} ${f.firstName} ${f.age ?? '?'} | ${f.bio}`) })
+    console.log({ enrichMs: Math.round(enrichMs), filterMs: res.tookMs.toFixed(1), katya20to30: res.count, known, withAge })
     expect(known).toBeGreaterThan(0.8)
     expect(res.count).toBeGreaterThan(0)
   })

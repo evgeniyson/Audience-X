@@ -4,24 +4,28 @@ import { DEMO_ACCOUNTS, demoAccountFor } from '../data/mock'
 import { importFile } from '../data/importer'
 import { useAudience } from '../store/useAudience'
 import { fold, formatCompact } from '../lib/text'
-import type { Account, Gender } from '../types'
-import type { GalaxyPoint } from './three/Galaxy'
+import type { Account, Gender, RawFollower } from '../types'
+import { AudienceStore } from '../engine/store'
+import { computeColors, computeLayout } from '../engine/layout'
 import { VkLogo, VkSearch } from './VkSearch'
 
 const Galaxy = lazy(() => import('./three/Galaxy').then((m) => ({ default: m.Galaxy })))
 
-function useBackgroundPoints(n: number): GalaxyPoint[] {
+/** Декоративная галактика на главном экране: несколько тысяч случайных «людей». */
+function useBackgroundGalaxy(n: number) {
   return useMemo(() => {
-    const out: GalaxyPoint[] = []
-    let s = 7
-    const rnd = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646
+    let seed = 7
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
+    const raws: RawFollower[] = []
     for (let i = 0; i < n; i++) {
       const r = rnd()
       const gender: Gender = r < 0.55 ? 'female' : r < 0.92 ? 'male' : 'unknown'
       const age = rnd() < 0.8 ? Math.round(16 + Math.abs(rnd() + rnd() + rnd() - 1.2) * 18) : undefined
-      out.push({ gender, age })
+      raws.push({ id: String(i), username: '', fullName: '', bio: '', isPrivate: false, isVerified: false, hasAvatar: false, gender, age })
     }
-    return out
+    const store = new AudienceStore()
+    store.append(raws)
+    return { positions: computeLayout(store, 'galaxy').positions, colors: computeColors(store, 'gender').colors }
   }, [n])
 }
 
@@ -56,7 +60,7 @@ export function SearchScreen() {
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const bg = useBackgroundPoints(5000)
+  const bg = useBackgroundGalaxy(5000)
 
   const clean = q.trim().replace(/^@/, '').toLowerCase()
   const matches = useMemo(() => {
@@ -86,7 +90,7 @@ export function SearchScreen() {
     <div className="relative min-h-dvh overflow-x-hidden">
       <div className="pointer-events-none fixed inset-0 opacity-70" aria-hidden>
         <Suspense fallback={null}>
-          <Galaxy className="h-full w-full" points={bg} interactive={false} showGuides={false} autoRotateSpeed={0.25} />
+          <Galaxy className="h-full w-full" positions={bg.positions} colors={bg.colors} interactive={false} autoRotateSpeed={0.25} />
         </Suspense>
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(7,6,13,0.55)_55%,#07060d_100%)]" />
       </div>

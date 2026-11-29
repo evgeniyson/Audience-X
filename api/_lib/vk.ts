@@ -4,13 +4,13 @@
  * и передаётся в VK заголовком Authorization. В браузер он не попадает.
  * Ничего не сохраняется: функции только пересылают и упрощают ответы VK.
  */
-import type { Account, RawFollower } from '../../src/types'
+import type { Account, DeviceGroup, RawFollower } from '../../src/types'
 
 const API = 'https://api.vk.com/method/'
 export const VK_VERSION = '5.199'
 const PAGE = 1000
-/** Сколько подписчиков максимум загружаем в браузер (дальше тормозит телефон). */
-export const LOAD_LIMIT = 50_000
+/** Сколько подписчиков максимум отдаёт сервер (браузер сам выбирает лимит под мощность устройства). */
+export const LOAD_LIMIT = 300_000
 
 export class VkError extends Error {
   code: number
@@ -114,6 +114,10 @@ export interface VkUser {
   status?: string
   verified?: 0 | 1
   followers_count?: number
+  country?: VkCity
+  last_seen?: { time?: number; platform?: number }
+  relation?: number
+  occupation?: { type?: 'work' | 'school' | 'university'; name?: string }
 }
 
 export interface VkGroup {
@@ -131,7 +135,7 @@ export interface VkGroup {
   verified?: 0 | 1
 }
 
-export const USER_FIELDS = 'sex,bdate,city,photo_100,has_photo,domain,status,verified'
+export const USER_FIELDS = 'sex,bdate,city,country,photo_100,has_photo,domain,status,verified,last_seen,relation,occupation,followers_count'
 
 /** Возраст по дате рождения VK «Д.М.ГГГГ». Если год скрыт («Д.М») — неизвестен. */
 export function ageFromBdate(bdate: string | undefined, now = new Date()): number | undefined {
@@ -141,6 +145,25 @@ export function ageFromBdate(bdate: string | undefined, now = new Date()): numbe
   let age = now.getFullYear() - y
   if (now.getMonth() + 1 < mo || (now.getMonth() + 1 === mo && now.getDate() < d)) age--
   return age >= 10 && age <= 100 ? age : undefined
+}
+
+/** Платформа последнего визита VK → группа устройств. */
+export function deviceFromPlatform(p: number | undefined): DeviceGroup | undefined {
+  switch (p) {
+    case 2:
+    case 3:
+      return 'ios'
+    case 4:
+      return 'android'
+    case 1:
+    case 5:
+      return 'mobile-web'
+    case 6:
+    case 7:
+      return 'desktop'
+    default:
+      return undefined
+  }
 }
 
 export function mapUser(u: VkUser): RawFollower | null {
@@ -160,7 +183,25 @@ export function mapUser(u: VkUser): RawFollower | null {
     gender: u.sex === 1 ? 'female' : u.sex === 2 ? 'male' : undefined,
     age: ageFromBdate(u.bdate),
     profileUrl: `https://vk.com/${handle}`,
+    vkId: u.id,
+    country: u.country?.title || undefined,
+    relation: u.relation && u.relation >= 1 && u.relation <= 8 ? u.relation : undefined,
+    lastSeen: u.last_seen?.time ? u.last_seen.time * 1000 : undefined,
+    device: deviceFromPlatform(u.last_seen?.platform),
+    occupation: u.occupation?.name?.trim() || undefined,
+    occupationType: u.occupation?.name ? u.occupation.type : undefined,
+    followers: u.followers_count,
+    ...birthDayMonth(u.bdate),
   }
+}
+
+/** День и месяц рождения — известны, даже если год скрыт («15.8»). */
+export function birthDayMonth(bdate: string | undefined): { birthDay?: number; birthMonth?: number } {
+  const m = bdate?.match(/^(\d{1,2})\.(\d{1,2})(?:\.\d{4})?$/)
+  if (!m) return {}
+  const d = Number(m[1])
+  const mo = Number(m[2])
+  return d >= 1 && d <= 31 && mo >= 1 && mo <= 12 ? { birthDay: d, birthMonth: mo } : {}
 }
 
 function hue(id: number): number {
@@ -323,6 +364,35 @@ export async function loadMembers(kind: 'group' | 'user', id: number, offset: nu
   const cap = Math.min(total, limit)
   return { total, items, next: off < cap ? off : null }
 }
+
+export interface IdsPage {
+  total: number
+  ids: number[]
+  next: number | null
+}
+
+/** Только id участников (без полей) — для пересечения сообществ. До 25 000 за запрос. */
+export async function loadIds(kind: 'group' | 'user', id: number, offset: number, pages = 25): Promise<IdsPage> {
+  const call = kind === 'group' ? `API.groups.getMembers({"group_id": ${id}` : `API.users.getFollowers({"user_id": ${id}`
+  const code = `
+    var off = ${offset}; var total = 0; var items = []; var i = 0;
+    while (i < ${pages}) {
+      var r = ${call}, "offset": off, "count": ${PAGE}});
+      total = r.count;
+      items = items + r.items;
+      off = off + ${PAGE};
+      i = i + 1;
+      if (off >= total || off >= ${IDS_LIMIT}) { i = ${pages}; }
+    }
+    return {"count": total, "items": items, "next": off};`
+  const r = await vk<{ count: number; items: number[]; next: number }>('execute', { code })
+  if (!r || typeof r.count !== 'number') throw new VkError(15, 'access denied')
+  const cap = Math.min(r.count, IDS_LIMIT)
+  return { total: r.count, ids: r.items ?? [], next: r.next < cap ? r.next : null }
+}
+
+/** Максимум id для сравнения сообществ. */
+export const IDS_LIMIT = 1_000_000
 
 async function pagesSequential(kind: 'group' | 'user', id: number, offset: number, pages: number) {
   const users: VkUser[] = []

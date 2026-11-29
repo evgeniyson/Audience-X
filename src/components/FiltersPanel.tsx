@@ -1,39 +1,74 @@
-import { useMemo, useState } from 'react'
-import { Check, Plus, RotateCcw, Search, X } from 'lucide-react'
-import { AGE_MAX, AGE_MIN, type Filters, type Gender } from '../types'
-import type { FilterResult } from '../lib/filter'
-import { activeFilterCount } from '../lib/filter'
+import { useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, Check, ChevronDown, Loader2, Plus, RotateCcw, Search, X } from 'lucide-react'
+import { AGE_MAX, AGE_MIN, type Account, type DeviceGroup, type Filters } from '../types'
+import type { FilterResult } from '../engine/store'
+import { DEVICE_CODES } from '../engine/store'
+import { activeFilterCount, DEVICE_LABEL, DEVICES, RELATION_LABEL } from '../lib/filterUtils'
 import { GENDERS, GENDER_META } from '../lib/meta'
 import { NAME_BY_ID, suggestNames } from '../data/names'
-import { formatNumber } from '../lib/text'
+import { fold, formatNumber } from '../lib/text'
+import { resolveVk, type VkResolved } from '../data/vk'
+import { useAudience } from '../store/useAudience'
 
 interface Props {
   filters: Filters
   setFilters: (patch: Partial<Filters>) => void
   reset: () => void
   result: FilterResult | null
-  /** Есть ли у источника даты подписки. */
-  hasFollowDates?: boolean
 }
 
-function Section({ title, hint, children, onClear }: { title: string; hint?: string; children: React.ReactNode; onClear?: () => void }) {
+function Section({
+  title,
+  hint,
+  children,
+  onClear,
+  collapsible,
+  active,
+  badge,
+}: {
+  title: string
+  hint?: string
+  children: React.ReactNode
+  onClear?: () => void
+  collapsible?: boolean
+  active?: boolean
+  badge?: string
+}) {
+  const [open, setOpen] = useState(!collapsible || !!active)
+  useEffect(() => {
+    if (active) setOpen(true)
+  }, [active])
   return (
-    <section className="border-b border-line px-4 py-4 last:border-b-0">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h3 className="text-[13px] font-bold tracking-wide text-ink uppercase">{title}</h3>
+    <section className="border-b border-line px-4 py-3.5 last:border-b-0">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => collapsible && setOpen(!open)}
+          className={`flex min-h-8 flex-1 items-center gap-2 text-left ${collapsible ? 'cursor-pointer' : 'cursor-default'}`}
+          aria-expanded={collapsible ? open : undefined}
+        >
+          <h3 className="text-[13px] font-bold tracking-wide text-ink uppercase">{title}</h3>
+          {active && <span className="h-2 w-2 rounded-full bg-accent" aria-label="фильтр включён" />}
+          {badge && !open && <span className="truncate text-xs font-medium text-faint normal-case">{badge}</span>}
+          {collapsible && <ChevronDown className={`ml-auto h-4 w-4 text-faint transition-transform ${open ? 'rotate-180' : ''}`} />}
+        </button>
         {onClear && (
           <button onClick={onClear} className="text-xs font-medium text-muted hover:text-ink">
             Сбросить
           </button>
         )}
       </div>
-      {hint && <p className="-mt-2 mb-3 text-xs leading-relaxed text-faint">{hint}</p>}
-      {children}
+      {open && (
+        <div className="mt-2.5">
+          {hint && <p className="mb-3 text-xs leading-relaxed text-faint">{hint}</p>}
+          {children}
+        </div>
+      )}
     </section>
   )
 }
 
-function Chip({ active, onClick, children, color }: { active: boolean; onClick: () => void; children: React.ReactNode; color?: string }) {
+export function Chip({ active, onClick, children, color }: { active: boolean; onClick: () => void; children: React.ReactNode; color?: string }) {
   return (
     <button
       onClick={onClick}
@@ -48,41 +83,63 @@ function Chip({ active, onClick, children, color }: { active: boolean; onClick: 
   )
 }
 
-function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+function Count({ n }: { n: number | undefined }) {
+  return <span className="text-xs text-faint tabular-nums">{n === undefined ? '' : formatNumber(n)}</span>
+}
+
+function Segmented<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string, number?]>; onChange: (v: T) => void }) {
   return (
     <div className="flex rounded-xl border border-line bg-white/[0.03] p-1" role="radiogroup">
-      {options.map(([v, label]) => (
+      {options.map(([v, label, count]) => (
         <button
           key={String(v)}
           role="radio"
           aria-checked={value === v}
           onClick={() => onChange(v)}
-          className={`min-h-9 flex-1 rounded-lg px-2 text-[13px] font-semibold transition-colors ${value === v ? 'bg-white/14 text-ink shadow' : 'text-muted hover:text-ink'}`}
+          className={`flex min-h-10 flex-1 flex-col items-center justify-center rounded-lg px-1 text-[12.5px] leading-tight font-semibold transition-colors ${value === v ? 'bg-white/14 text-ink shadow' : 'text-muted hover:text-ink'}`}
         >
           {label}
+          {count !== undefined && <span className="text-[10.5px] font-medium text-faint tabular-nums">{formatNumber(count)}</span>}
         </button>
       ))}
     </div>
   )
 }
 
-function GenderFilter({ filters, setFilters, result }: Props) {
-  const toggle = (g: Gender) => {
-    const set = new Set(filters.genders)
-    if (set.has(g)) set.delete(g)
-    else set.add(g)
-    setFilters({ genders: GENDERS.filter((x) => set.has(x)) })
-  }
+export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
   return (
-    <Section title="Пол" hint="Определяется по имени и нику. Можно выбрать несколько." onClear={filters.genders.length ? () => setFilters({ genders: [] }) : undefined}>
+    <button
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={(e) => {
+        e.preventDefault()
+        onChange(!checked)
+      }}
+      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-white/15'}`}
+    >
+      <span className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
+    </button>
+  )
+}
+
+function toggleIn<T>(list: T[], v: T): T[] {
+  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
+}
+
+// ───────────────────────── основные ─────────────────────────
+
+function GenderFilter({ filters, setFilters, result }: Props) {
+  return (
+    <Section title="Пол" onClear={filters.genders.length ? () => setFilters({ genders: [] }) : undefined}>
       <div className="grid grid-cols-3 gap-2">
-        {GENDERS.map((g) => {
+        {GENDERS.map((g, k) => {
           const m = GENDER_META[g]
           const active = filters.genders.includes(g)
           return (
             <button
               key={g}
-              onClick={() => toggle(g)}
+              onClick={() => setFilters({ genders: GENDERS.filter((x) => (x === g ? !active : filters.genders.includes(x))) })}
               aria-pressed={active}
               className={`relative flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-all ${active ? 'bg-white/10' : 'border-line bg-white/[0.03] hover:border-line-strong'}`}
               style={active ? { borderColor: m.color, boxShadow: `0 0 24px -8px ${m.color}` } : undefined}
@@ -91,7 +148,7 @@ function GenderFilter({ filters, setFilters, result }: Props) {
                 {m.glyph}
               </span>
               <span className="text-[13px] leading-tight font-semibold text-ink">{m.plural}</span>
-              <span className="text-xs text-muted tabular-nums">{result ? formatNumber(result.facets.gender[g]) : '—'}</span>
+              <span className="text-xs text-muted tabular-nums">{result ? formatNumber(result.facets.gender[k]) : '—'}</span>
               {active && <Check className="absolute top-2.5 right-2.5 h-4 w-4" style={{ color: m.color }} />}
             </button>
           )
@@ -113,61 +170,32 @@ function AgeFilter({ filters, setFilters, result }: Props) {
   const max = hist ? Math.max(1, ...hist) : 1
   const active = filters.ageMin > AGE_MIN || filters.ageMax < AGE_MAX || !filters.includeUnknownAge
   const [hoverAge, setHoverAge] = useState<number | null>(null)
-  const label =
-    filters.ageMin <= AGE_MIN && filters.ageMax >= AGE_MAX ? 'Любой' : `${filters.ageMin}${filters.ageMax >= AGE_MAX ? '+' : `–${filters.ageMax}`}`
+  const label = filters.ageMin <= AGE_MIN && filters.ageMax >= AGE_MAX ? 'Любой' : `${filters.ageMin}${filters.ageMax >= AGE_MAX ? '+' : `–${filters.ageMax}`}`
 
   return (
-    <Section
-      title="Возраст"
-      hint="Известен, если он есть в данных источника или человек указал его в био («23 y.o.», «2001 г.р.»)."
-      onClear={active ? () => setFilters({ ageMin: AGE_MIN, ageMax: AGE_MAX, includeUnknownAge: true }) : undefined}
-    >
+    <Section title="Возраст" onClear={active ? () => setFilters({ ageMin: AGE_MIN, ageMax: AGE_MAX, includeUnknownAge: true }) : undefined}>
       <div className="mb-1 flex items-baseline justify-between">
         <span className="text-2xl font-bold tabular-nums">{label}</span>
         <span className="text-xs text-muted">{hoverAge !== null && hist ? `${hoverAge} лет: ${formatNumber(hist[hoverAge - AGE_MIN])}` : 'лет'}</span>
       </div>
-
       <div className="flex h-14 items-end gap-px" onMouseLeave={() => setHoverAge(null)} aria-hidden>
         {Array.from({ length: AGE_MAX - AGE_MIN + 1 }, (_, i) => {
           const age = AGE_MIN + i
           const v = hist ? hist[i] : 0
           const inRange = age >= filters.ageMin && age <= filters.ageMax
           return (
-            <div
-              key={age}
-              className="flex h-full flex-1 items-end"
-              onMouseEnter={() => setHoverAge(age)}
-              onClick={() => setFilters({ ageMin: age, ageMax: age })}
-            >
+            <div key={age} className="flex h-full flex-1 items-end" onMouseEnter={() => setHoverAge(age)} onClick={() => setFilters({ ageMin: age, ageMax: age })}>
               <div
                 className="w-full rounded-t-[2px] transition-[height,background-color] duration-300"
-                style={{
-                  height: `${Math.max(v ? 4 : 0, (v / max) * 100)}%`,
-                  background: inRange ? (hoverAge === age ? '#fff' : 'var(--color-accent)') : 'rgb(255 255 255 / 0.12)',
-                }}
+                style={{ height: `${Math.max(v ? 4 : 0, (v / max) * 100)}%`, background: inRange ? (hoverAge === age ? '#fff' : 'var(--color-accent)') : 'rgb(255 255 255 / 0.12)' }}
               />
             </div>
           )
         })}
       </div>
-
       <div className="range-dual mt-1">
-        <input
-          type="range"
-          min={AGE_MIN}
-          max={AGE_MAX}
-          value={filters.ageMin}
-          aria-label="Минимальный возраст"
-          onChange={(e) => setFilters({ ageMin: Math.min(Number(e.target.value), filters.ageMax) })}
-        />
-        <input
-          type="range"
-          min={AGE_MIN}
-          max={AGE_MAX}
-          value={filters.ageMax}
-          aria-label="Максимальный возраст"
-          onChange={(e) => setFilters({ ageMax: Math.max(Number(e.target.value), filters.ageMin) })}
-        />
+        <input type="range" min={AGE_MIN} max={AGE_MAX} value={filters.ageMin} aria-label="Минимальный возраст" onChange={(e) => setFilters({ ageMin: Math.min(Number(e.target.value), filters.ageMax) })} />
+        <input type="range" min={AGE_MIN} max={AGE_MAX} value={filters.ageMax} aria-label="Максимальный возраст" onChange={(e) => setFilters({ ageMax: Math.max(Number(e.target.value), filters.ageMin) })} />
       </div>
       <div className="mb-3 flex justify-between text-[11px] text-faint tabular-nums">
         <span>{AGE_MIN}</span>
@@ -175,7 +203,6 @@ function AgeFilter({ filters, setFilters, result }: Props) {
         <span>45</span>
         <span>{AGE_MAX}+</span>
       </div>
-
       <div className="mb-3 flex flex-wrap gap-2">
         {AGE_PRESETS.map(([lo, hi, l]) => (
           <Chip key={l} active={filters.ageMin === lo && filters.ageMax === hi} onClick={() => setFilters({ ageMin: lo, ageMax: hi })}>
@@ -183,7 +210,6 @@ function AgeFilter({ filters, setFilters, result }: Props) {
           </Chip>
         ))}
       </div>
-
       <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-white/[0.03] px-3 py-2.5">
         <span className="text-[13px] text-ink">
           Показывать без возраста
@@ -195,41 +221,15 @@ function AgeFilter({ filters, setFilters, result }: Props) {
   )
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={(e) => {
-        e.preventDefault()
-        onChange(!checked)
-      }}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-white/15'}`}
-    >
-      <span className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
-    </button>
-  )
-}
-
 function NameFilter({ filters, setFilters, result }: Props) {
   const [q, setQ] = useState('')
   const counts = useMemo(() => new Map(result?.facets.names ?? []), [result])
   const suggestions = useMemo(() => suggestNames(q, 8), [q])
-  const toggle = (id: number) => {
-    const set = new Set(filters.nameIds)
-    if (set.has(id)) set.delete(id)
-    else set.add(id)
-    setFilters({ nameIds: [...set] })
-  }
+  const toggle = (id: number) => setFilters({ nameIds: toggleIn(filters.nameIds, id) })
   const popular = (result?.facets.names ?? []).filter(([id]) => !filters.nameIds.includes(id)).slice(0, 14)
 
   return (
-    <Section
-      title="Имя"
-      hint="Уменьшительные и транслит учитываются: «Катя» = Екатерина = Katya = Kate."
-      onClear={filters.nameIds.length ? () => setFilters({ nameIds: [] }) : undefined}
-    >
+    <Section title="Имя" hint="Уменьшительные и транслит учитываются: «Катя» = Екатерина = Katya = Kate." onClear={filters.nameIds.length ? () => setFilters({ nameIds: [] }) : undefined}>
       <div className="relative mb-3">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
         <input
@@ -244,53 +244,40 @@ function NameFilter({ filters, setFilters, result }: Props) {
           </button>
         )}
       </div>
-
       {q && (
         <div className="mb-3 overflow-hidden rounded-xl border border-line">
           {suggestions.length === 0 && <div className="px-3 py-3 text-sm text-muted">Такого имени нет в словаре — попробуйте общий поиск сверху, он ищет по любому тексту.</div>}
-          {suggestions.map((n) => {
-            const selected = filters.nameIds.includes(n.id)
-            return (
-              <button
-                key={n.id}
-                onClick={() => {
-                  toggle(n.id)
-                  setQ('')
-                }}
-                className="flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-white/5"
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: GENDER_META[n.gender].color }} aria-hidden />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold text-ink">{n.canonical}</span>
-                  <span className="block truncate text-xs text-muted">{n.forms.slice(0, 5).join(', ')}</span>
-                </span>
-                <span className="text-xs text-muted tabular-nums">{formatNumber(counts.get(n.id) ?? 0)}</span>
-                {selected ? <Check className="h-4 w-4 text-accent" /> : <Plus className="h-4 w-4 text-faint" />}
-              </button>
-            )
-          })}
+          {suggestions.map((n) => (
+            <button
+              key={n.id}
+              onClick={() => {
+                toggle(n.id)
+                setQ('')
+              }}
+              className="flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-white/5"
+            >
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: GENDER_META[n.gender].color }} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-ink">{n.canonical}</span>
+                <span className="block truncate text-xs text-muted">{n.forms.slice(0, 5).join(', ')}</span>
+              </span>
+              <Count n={counts.get(n.id) ?? 0} />
+              {filters.nameIds.includes(n.id) ? <Check className="h-4 w-4 text-accent" /> : <Plus className="h-4 w-4 text-faint" />}
+            </button>
+          ))}
         </div>
       )}
-
       {filters.nameIds.length > 0 && (
         <div className="mb-3 flex flex-wrap gap-2">
-          {filters.nameIds.map((id) => {
-            const n = NAME_BY_ID.get(id)!
-            return (
-              <button
-                key={id}
-                onClick={() => toggle(id)}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent/20 px-3 text-[13px] font-semibold text-ink"
-              >
-                {n.canonical}
-                <span className="text-xs font-normal text-muted tabular-nums">{formatNumber(counts.get(id) ?? 0)}</span>
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )
-          })}
+          {filters.nameIds.map((id) => (
+            <button key={id} onClick={() => toggle(id)} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent/20 px-3 text-[13px] font-semibold text-ink">
+              {NAME_BY_ID.get(id)!.canonical}
+              <Count n={counts.get(id) ?? 0} />
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ))}
         </div>
       )}
-
       {popular.length > 0 && (
         <>
           <div className="mb-2 text-xs text-faint">Частые имена в аудитории</div>
@@ -301,7 +288,7 @@ function NameFilter({ filters, setFilters, result }: Props) {
                 <Chip key={id} active={false} onClick={() => toggle(id)}>
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: GENDER_META[n.gender].color }} aria-hidden />
                   {n.canonical}
-                  <span className="text-xs text-faint tabular-nums">{formatNumber(c)}</span>
+                  <Count n={c} />
                 </Chip>
               )
             })}
@@ -312,29 +299,108 @@ function NameFilter({ filters, setFilters, result }: Props) {
   )
 }
 
-function CityFilter({ filters, setFilters, result }: Props) {
-  const [all, setAll] = useState(false)
-  const cities = result?.facets.cities ?? []
-  const selectedMissing = filters.cities.filter((c) => !cities.some(([x]) => x === c)).map((c) => [c, 0] as [string, number])
-  const list = [...selectedMissing, ...cities]
-  const shown = all ? list : list.slice(0, 8)
-  const toggle = (c: string) => {
-    const set = new Set(filters.cities)
-    if (set.has(c)) set.delete(c)
-    else set.add(c)
-    setFilters({ cities: [...set] })
-  }
-  if (!list.length) return null
+// ───────────────────────── активность и о человеке ─────────────────────────
+
+function BirthdayFilter({ filters, setFilters, result }: Props) {
+  const b = result?.facets.birthday
   return (
-    <Section title="Город" onClear={filters.cities.length ? () => setFilters({ cities: [] }) : undefined}>
-      <div className="flex flex-wrap gap-1.5">
-        {shown.map(([c, n]) => (
-          <Chip key={c} active={filters.cities.includes(c)} onClick={() => toggle(c)}>
-            {c}
-            <span className="text-xs text-faint tabular-nums">{formatNumber(n)}</span>
+    <Section
+      title="День рождения скоро"
+      collapsible
+      active={!!filters.birthdayWithinDays}
+      hint="Удобно для поздравлений и акций: VK отдаёт день и месяц, даже если год скрыт."
+      onClear={filters.birthdayWithinDays ? () => setFilters({ birthdayWithinDays: 0 }) : undefined}
+    >
+      <Segmented
+        value={filters.birthdayWithinDays}
+        onChange={(v) => setFilters({ birthdayWithinDays: v })}
+        options={[
+          [0, 'Неважно'],
+          [7, 'В 7 дней', b?.d7],
+          [30, 'В 30 дней', b?.d30],
+        ]}
+      />
+    </Section>
+  )
+}
+
+function LastSeenFilter({ filters, setFilters, result }: Props) {
+  const l = result?.facets.lastSeen
+  return (
+    <Section title="Был(а) в сети" collapsible active={!!filters.lastSeenWithinDays} onClear={filters.lastSeenWithinDays ? () => setFilters({ lastSeenWithinDays: 0 }) : undefined}>
+      <Segmented
+        value={filters.lastSeenWithinDays}
+        onChange={(v) => setFilters({ lastSeenWithinDays: v })}
+        options={[
+          [0, 'Всё равно'],
+          [1, 'Сутки', l?.d1],
+          [7, 'Неделя', l?.d7],
+          [30, 'Месяц', l?.d30],
+          [365, 'Год', l?.d365],
+        ]}
+      />
+    </Section>
+  )
+}
+
+function DeviceFilter({ filters, setFilters, result }: Props) {
+  return (
+    <Section title="Устройство" collapsible active={filters.devices.length > 0} hint="С чего человек заходил последний раз." onClear={filters.devices.length ? () => setFilters({ devices: [] }) : undefined}>
+      <div className="grid grid-cols-2 gap-1.5">
+        {DEVICES.map((d: DeviceGroup) => (
+          <Chip key={d} active={filters.devices.includes(d)} onClick={() => setFilters({ devices: toggleIn(filters.devices, d) })}>
+            {DEVICE_LABEL[d]}
+            <Count n={result?.facets.devices[DEVICE_CODES.indexOf(d)]} />
           </Chip>
         ))}
-        {list.length > 8 && (
+      </div>
+    </Section>
+  )
+}
+
+function ListFilter({
+  title,
+  values,
+  selected,
+  onToggle,
+  onClear,
+  search,
+  hint,
+}: {
+  title: string
+  values: Array<[string, number]>
+  selected: string[]
+  onToggle: (v: string) => void
+  onClear: () => void
+  search?: boolean
+  hint?: string
+}) {
+  const [all, setAll] = useState(false)
+  const [q, setQ] = useState('')
+  const missing = selected.filter((c) => !values.some(([x]) => x === c)).map((c) => [c, 0] as [string, number])
+  let list = [...missing, ...values]
+  if (q) {
+    const k = fold(q)
+    list = list.filter(([v]) => fold(v).includes(k))
+  }
+  const shown = all || q ? list : list.slice(0, 8)
+  if (!values.length && !selected.length) return null
+  return (
+    <Section title={title} hint={hint} collapsible active={selected.length > 0} badge={selected.length ? selected.join(', ') : undefined} onClear={selected.length ? onClear : undefined}>
+      {search && values.length > 8 && (
+        <div className="relative mb-2.5">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Найти…" className="h-10 w-full rounded-xl border border-line bg-white/[0.04] pr-3 pl-9 text-sm text-ink outline-none placeholder:text-faint focus:border-accent" />
+        </div>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {shown.map(([v, n]) => (
+          <Chip key={v} active={selected.includes(v)} onClick={() => onToggle(v)}>
+            {v}
+            <Count n={n} />
+          </Chip>
+        ))}
+        {!q && list.length > 8 && (
           <button onClick={() => setAll(!all)} className="min-h-9 px-2 text-[13px] font-semibold text-accent">
             {all ? 'Свернуть' : `Ещё ${list.length - 8}`}
           </button>
@@ -344,9 +410,173 @@ function CityFilter({ filters, setFilters, result }: Props) {
   )
 }
 
-function ProfileFilter({ filters, setFilters, hasFollowDates = true }: Props) {
+function RelationFilter({ filters, setFilters, result }: Props) {
   return (
-    <Section title="Профиль">
+    <Section title="Семейное положение" collapsible active={filters.relations.length > 0} hint="Только у тех, кто сам указал это в профиле." onClear={filters.relations.length ? () => setFilters({ relations: [] }) : undefined}>
+      <div className="flex flex-wrap gap-1.5">
+        {[1, 6, 2, 7, 3, 4, 8, 5].map((code) => (
+          <Chip key={code} active={filters.relations.includes(code)} onClick={() => setFilters({ relations: toggleIn(filters.relations, code) })}>
+            {RELATION_LABEL[code]}
+            <Count n={result?.facets.relations[code]} />
+          </Chip>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+function FollowersFilter({ filters, setFilters, result }: Props) {
+  const f = result?.facets.followers
+  return (
+    <Section title="Популярность" collapsible active={!!filters.minFollowers} hint="Сколько подписчиков у самого человека — так находятся блогеры среди вашей аудитории." onClear={filters.minFollowers ? () => setFilters({ minFollowers: 0 }) : undefined}>
+      <Segmented
+        value={filters.minFollowers}
+        onChange={(v) => setFilters({ minFollowers: v })}
+        options={[
+          [0, 'Любые'],
+          [100, '100+', f?.f100],
+          [1000, '1 000+', f?.f1000],
+          [10000, '10 000+', f?.f10000],
+        ]}
+      />
+    </Section>
+  )
+}
+
+// ───────────────────────── пересечение сообществ ─────────────────────────
+
+function OverlapFilter({ filters, result }: Props) {
+  const { account, addOverlap, removeOverlap, setOverlapMode, overlapLoading } = useAudience()
+  const [q, setQ] = useState('')
+  const [state, setState] = useState<{ status: 'idle' | 'loading' } | { status: 'done'; r: VkResolved } | { status: 'error'; error: string }>({ status: 'idle' })
+  const [adding, setAdding] = useState<string | null>(null)
+
+  useEffect(() => {
+    const s = q.trim()
+    if (s.length < 2) {
+      setState({ status: 'idle' })
+      return
+    }
+    const ctl = new AbortController()
+    const t = setTimeout(async () => {
+      setState({ status: 'loading' })
+      try {
+        setState({ status: 'done', r: await resolveVk(s, ctl.signal) })
+      } catch (e) {
+        if (!ctl.signal.aborted) setState({ status: 'error', error: e instanceof Error ? e.message : String(e) })
+      }
+    }, 500)
+    return () => {
+      clearTimeout(t)
+      ctl.abort()
+    }
+  }, [q])
+
+  if (account?.platform !== 'vk') return null
+  const add = async (target: Account) => {
+    if (target.sourceId === account.sourceId) return
+    setAdding(target.sourceId ?? null)
+    setQ('')
+    try {
+      await addOverlap(target)
+    } finally {
+      setAdding(null)
+    }
+  }
+  const pendingLoad = adding ? overlapLoading[adding] : undefined
+
+  return (
+    <Section title="Пересечение сообществ" collapsible active={filters.overlaps.length > 0 || !!adding} hint="Кто из этой аудитории состоит ещё и в другом сообществе — или, наоборот, не состоит.">
+      {filters.overlaps.map((o, j) => {
+        const load = overlapLoading[o.sourceId]
+        return (
+          <div key={o.sourceId} className="mb-2 rounded-xl border border-line bg-white/[0.03] p-3">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-ink">{o.title}</div>
+                <div className="text-xs text-muted">
+                  {result ? `${formatNumber(result.facets.overlaps[j] ?? 0)} общих` : '…'}
+                  {load?.total ? ` · загружено ${formatNumber(load.loaded)} участников` : ''}
+                </div>
+              </div>
+              <button onClick={() => removeOverlap(o.sourceId)} className="rounded-full p-1.5 text-faint hover:bg-white/10 hover:text-ink" aria-label="Убрать сообщество">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-2">
+              <Segmented
+                value={o.mode}
+                onChange={(m) => setOverlapMode(o.sourceId, m)}
+                options={[
+                  ['in', 'Тоже состоят'],
+                  ['out', 'Не состоят'],
+                ]}
+              />
+            </div>
+          </div>
+        )
+      })}
+
+      {adding && (
+        <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-white/[0.03] p-3 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Загружаю участников для сравнения{pendingLoad?.total ? `: ${formatNumber(pendingLoad.loaded)} из ${formatNumber(pendingLoad.total)}` : '…'}
+        </div>
+      )}
+      {adding && pendingLoad?.error && (
+        <div className="mb-2 flex gap-2 rounded-xl border border-unknown/40 bg-unknown/10 p-3 text-sm text-amber-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          {pendingLoad.error}
+        </div>
+      )}
+
+      <div className="relative">
+        <Plus className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Ссылка на другое сообщество VK"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          inputMode="url"
+          className="h-11 w-full rounded-xl border border-line bg-white/[0.04] pr-3 pl-9 text-[15px] text-ink outline-none placeholder:text-faint focus:border-[#0077ff]"
+        />
+      </div>
+      {state.status === 'loading' && (
+        <div className="mt-2 flex items-center gap-2 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" /> Ищу…
+        </div>
+      )}
+      {state.status === 'error' && <div className="mt-2 text-sm text-amber-100">{state.error}</div>}
+      {state.status === 'done' && (
+        <div className="mt-2 rounded-xl border border-line p-3">
+          <div className="truncate text-sm font-semibold text-ink">{state.r.account.fullName}</div>
+          <div className="mb-2 text-xs text-muted">
+            vk.com/{state.r.account.username} · {formatNumber(state.r.account.followersCount)} участников
+          </div>
+          {state.r.account.sourceId === account.sourceId ? (
+            <div className="text-xs text-faint">Это то же самое сообщество.</div>
+          ) : state.r.available ? (
+            <button onClick={() => void add(state.r.account)} className="h-10 w-full rounded-lg bg-[#0077ff] text-sm font-bold text-white hover:bg-[#0069e0]">
+              Сравнить с этим сообществом
+            </button>
+          ) : (
+            <div className="text-xs text-amber-100">{state.r.reason}</div>
+          )}
+        </div>
+      )}
+    </Section>
+  )
+}
+
+// ───────────────────────── профиль ─────────────────────────
+
+function ProfileFilter({ filters, setFilters, result }: Props) {
+  const followedAt = result?.availability.followedAt
+  const active = filters.privacy !== 'all' || filters.withAvatarOnly || !!filters.followedWithinDays
+  return (
+    <Section title="Профиль" collapsible active={active}>
       <Segmented
         value={filters.privacy}
         onChange={(v) => setFilters({ privacy: v })}
@@ -360,7 +590,7 @@ function ProfileFilter({ filters, setFilters, hasFollowDates = true }: Props) {
         <span className="text-[13px] text-ink">Только с фото профиля</span>
         <Toggle checked={filters.withAvatarOnly} onChange={(v) => setFilters({ withAvatarOnly: v })} />
       </label>
-      {hasFollowDates && (
+      {followedAt && (
         <>
           <div className="mt-4 mb-2 text-xs text-faint">Подписались</div>
           <Segmented
@@ -380,13 +610,51 @@ function ProfileFilter({ filters, setFilters, hasFollowDates = true }: Props) {
 }
 
 export function FiltersPanel(props: Props) {
-  const count = activeFilterCount(props.filters)
+  const { filters, setFilters, result } = props
+  const av = result?.availability
+  const count = activeFilterCount(filters)
+  const relationsCount = result ? result.facets.relations.slice(1).reduce((a, b) => a + b, 0) : 0
   return (
     <div>
       <GenderFilter {...props} />
       <AgeFilter {...props} />
       <NameFilter {...props} />
-      <CityFilter {...props} />
+      {av?.birthday && <BirthdayFilter {...props} />}
+      {av?.lastSeen && <LastSeenFilter {...props} />}
+      {av?.device && <DeviceFilter {...props} />}
+      {av?.city !== false && (
+        <ListFilter
+          title="Город"
+          values={result?.facets.cities ?? []}
+          selected={filters.cities}
+          onToggle={(v) => setFilters({ cities: toggleIn(filters.cities, v) })}
+          onClear={() => setFilters({ cities: [] })}
+          search
+        />
+      )}
+      {av?.country && (result?.facets.countries.length ?? 0) > 1 && (
+        <ListFilter
+          title="Страна"
+          values={result?.facets.countries ?? []}
+          selected={filters.countries}
+          onToggle={(v) => setFilters({ countries: toggleIn(filters.countries, v) })}
+          onClear={() => setFilters({ countries: [] })}
+        />
+      )}
+      {av?.relation && (relationsCount > 0 || filters.relations.length > 0) && <RelationFilter {...props} />}
+      {av?.occupation && (
+        <ListFilter
+          title="Работа и учёба"
+          hint="Компания, вуз или школа из профиля."
+          values={result?.facets.occupations ?? []}
+          selected={filters.occupations}
+          onToggle={(v) => setFilters({ occupations: toggleIn(filters.occupations, v) })}
+          onClear={() => setFilters({ occupations: [] })}
+          search
+        />
+      )}
+      {av?.followers && <FollowersFilter {...props} />}
+      <OverlapFilter {...props} />
       <ProfileFilter {...props} />
       {count > 0 && (
         <div className="px-4 pt-1 pb-5">

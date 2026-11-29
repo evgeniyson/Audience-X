@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ageFromBdate, mapUser, parseVkInput } from './vk'
+import { ageFromBdate, birthDayMonth, deviceFromPlatform, mapUser, parseVkInput } from './vk'
 import { enrich } from '../../src/lib/enrich'
 
 describe('parseVkInput', () => {
@@ -56,5 +56,40 @@ describe('mapUser', () => {
     expect(r.hasAvatar).toBe(false)
     expect(enrich(r, 0).gender).toBe('male')
     expect(mapUser({ id: 8, first_name: 'DELETED', deactivated: 'deleted' })).toBeNull()
+  })
+})
+
+describe('новые поля VK', () => {
+  it('визит, устройство, семейное положение, работа, ДР без года, страна, подписчики', () => {
+    const r = mapUser({
+      id: 9,
+      first_name: 'Ольга',
+      last_name: 'Петрова',
+      sex: 1,
+      bdate: '14.2',
+      country: { title: 'Россия' },
+      last_seen: { time: 1_700_000_000, platform: 2 },
+      relation: 6,
+      occupation: { type: 'work', name: ' Яндекс ' },
+      followers_count: 2500,
+      has_photo: 1,
+      photo_100: 'https://sun1.userapi.com/x.jpg',
+    })!
+    expect(r.age).toBeUndefined()
+    expect([r.birthDay, r.birthMonth]).toEqual([14, 2])
+    expect(r.lastSeen).toBe(1_700_000_000_000)
+    expect(r.device).toBe('ios')
+    expect(r.relation).toBe(6)
+    expect(r.occupation).toBe('Яндекс')
+    expect(r.occupationType).toBe('work')
+    expect(r.country).toBe('Россия')
+    expect(r.followers).toBe(2500)
+    expect(r.vkId).toBe(9)
+  })
+  it('платформы и даты', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 99].map(deviceFromPlatform)).toEqual(['mobile-web', 'ios', 'ios', 'android', 'mobile-web', 'desktop', 'desktop', undefined])
+    expect(birthDayMonth('1.12.1990')).toEqual({ birthDay: 1, birthMonth: 12 })
+    expect(birthDayMonth('40.1')).toEqual({})
+    expect(birthDayMonth(undefined)).toEqual({})
   })
 })
