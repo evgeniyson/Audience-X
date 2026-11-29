@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_FILTERS, type Account, type Filters, type Follower, type RawFollower } from '../types'
 import { enrich } from '../lib/enrich'
 import { generateFollowers } from '../data/mock'
+import { loadVkMembers } from '../data/vk'
 
 export type Screen = 'search' | 'audience'
 
@@ -68,7 +69,7 @@ async function stream(source: AsyncIterable<RawFollower[]>, total: number, signa
     }
     if (!signal.aborted) useAudience.setState((s) => ({ loading: { ...s.loading, done: true } }))
   } catch (e) {
-    if (!signal.aborted) useAudience.setState((s) => ({ loading: { ...s.loading, done: true, error: String(e) } }))
+    if (!signal.aborted) useAudience.setState((s) => ({ loading: { ...s.loading, done: true, error: e instanceof Error ? e.message : String(e) } }))
   }
 }
 
@@ -104,9 +105,10 @@ export const useAudience = create<AudienceState>((set, get) => ({
   filtersOpen: false,
 
   openAccount(account) {
-    const total = Math.min(account.followersCount, 50_000)
+    const total = Math.min(account.followersCount, account.loadLimit ?? 50_000)
     const signal = begin(account, total)
-    void stream(generateFollowers(account, 2000, signal), total, signal)
+    const source = account.platform === 'vk' ? loadVkMembers(account, signal) : generateFollowers(account, 2000, signal)
+    void stream(source, total, signal)
   },
 
   openImported(account, raw) {

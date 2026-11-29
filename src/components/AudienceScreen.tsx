@@ -51,20 +51,26 @@ function TopBar({ onExport, canExport }: { onExport: () => void; canExport: bool
       <button onClick={back} className="flex h-10 w-10 items-center justify-center rounded-full hover:bg-white/10" aria-label="Назад к поиску">
         <ArrowLeft className="h-5 w-5" />
       </button>
-      <div
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg"
-        style={{ background: `conic-gradient(from 200deg, hsl(${account.hue} 80% 60%), hsl(${(account.hue + 60) % 360} 75% 55%), hsl(${account.hue} 80% 60%))` }}
-        aria-hidden
-      >
-        <div className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-bg text-sm font-bold">{account.username.slice(0, 1).toUpperCase()}</div>
-      </div>
+      {account.photoUrl ? (
+        <img src={account.photoUrl} alt="" referrerPolicy="no-referrer" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+      ) : (
+        <div
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg"
+          style={{ background: `conic-gradient(from 200deg, hsl(${account.hue} 80% 60%), hsl(${(account.hue + 60) % 360} 75% 55%), hsl(${account.hue} 80% 60%))` }}
+          aria-hidden
+        >
+          <div className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-bg text-sm font-bold">{account.username.slice(0, 1).toUpperCase()}</div>
+        </div>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-[15px] font-bold">@{account.username}</span>
           {account.isDemo && <span className="shrink-0 rounded-full border border-unknown/50 bg-unknown/15 px-2 py-px text-[10px] font-bold tracking-wide text-amber-200 uppercase">Демо</span>}
+          {account.platform === 'vk' && <span className="shrink-0 rounded-full bg-[#0077ff] px-2 py-px text-[10px] font-bold tracking-wide text-white">VK</span>}
         </div>
         <div className="truncate text-xs text-muted">
           {account.fullName} · {formatCompact(account.followersCount)} {plural(account.followersCount, ['подписчик', 'подписчика', 'подписчиков'])}
+          {account.loadLimit && account.followersCount > account.loadLimit ? ` · загружаем первые ${formatCompact(account.loadLimit)}` : ''}
         </div>
       </div>
       <button
@@ -252,7 +258,7 @@ function ResultsHeader({ result, onOpenFilters, isDesktop, tab, setTab, starredC
   )
 }
 
-function MobileFilters({ open, onClose, result }: { open: boolean; onClose: () => void; result: FilterResult | null }) {
+function MobileFilters({ open, onClose, result, hasFollowDates }: { open: boolean; onClose: () => void; result: FilterResult | null; hasFollowDates: boolean }) {
   const { filters, setFilters, resetFilters } = useAudience()
   return (
     <AnimatePresence>
@@ -276,7 +282,7 @@ function MobileFilters({ open, onClose, result }: { open: boolean; onClose: () =
               </button>
             </div>
             <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-              <FiltersPanel filters={filters} setFilters={setFilters} reset={resetFilters} result={result} />
+              <FiltersPanel filters={filters} setFilters={setFilters} reset={resetFilters} result={result} hasFollowDates={hasFollowDates} />
             </div>
             <div className="border-t border-line p-3 pb-[max(env(safe-area-inset-bottom),12px)]">
               <button onClick={onClose} className="brand-gradient h-12 w-full rounded-2xl text-[15px] font-bold text-white shadow-lg">
@@ -297,6 +303,9 @@ export function AudienceScreen() {
   const result = useMemo(() => (followers.length ? applyFilters(followers, deferred) : null), [followers, deferred])
   const [tab, setTab] = useState<'list' | 'stats' | 'starred'>('list')
   const [galaxyVisible, setGalaxyVisible] = useState(true)
+
+  // У источника может не быть дат подписки (VK их не отдаёт) — тогда фильтр по дате не показываем.
+  const hasFollowDates = useMemo(() => followers.some((f) => f.followedAt !== undefined), [followers])
 
   const starredIndices = useMemo(() => {
     if (!starred.size) return []
@@ -365,7 +374,7 @@ export function AudienceScreen() {
       {isDesktop ? (
         <div className="grid min-h-0 flex-1 grid-cols-[340px_minmax(0,1fr)_420px] xl:grid-cols-[360px_minmax(0,1fr)_460px]">
           <aside className="scroll-thin min-h-0 overflow-y-auto border-r border-line">
-            <FiltersPanel filters={filters} setFilters={setFilters} reset={resetFilters} result={result} />
+            <FiltersPanel filters={filters} setFilters={setFilters} reset={resetFilters} result={result} hasFollowDates={hasFollowDates} />
           </aside>
           <main className="relative min-h-0">
             <GalaxyView result={result} />
@@ -399,7 +408,7 @@ export function AudienceScreen() {
             {header}
             {listBody}
           </div>
-          <MobileFilters open={filtersOpen} onClose={() => setFiltersOpen(false)} result={result} />
+          <MobileFilters open={filtersOpen} onClose={() => setFiltersOpen(false)} result={result} hasFollowDates={hasFollowDates} />
         </div>
       )}
 

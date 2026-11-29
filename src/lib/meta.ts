@@ -9,7 +9,7 @@ export const GENDER_META: Record<Gender, { label: string; short: string; plural:
 export const GENDERS: Gender[] = ['female', 'male', 'unknown']
 
 export const GENDER_SOURCE_LABEL: Record<GenderSource, string> = {
-  data: 'указан в данных',
+  data: 'указан в профиле или файле',
   'first-name': 'по имени в профиле',
   surname: 'по фамилии',
   username: 'по нику',

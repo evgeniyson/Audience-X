@@ -6,6 +6,7 @@ import { useAudience } from '../store/useAudience'
 import { fold, formatCompact } from '../lib/text'
 import type { Account, Gender } from '../types'
 import type { GalaxyPoint } from './three/Galaxy'
+import { VkLogo, VkSearch } from './VkSearch'
 
 const Galaxy = lazy(() => import('./three/Galaxy').then((m) => ({ default: m.Galaxy })))
 
@@ -49,6 +50,7 @@ function AccountRow({ a, onOpen, hint }: { a: Account; onOpen: () => void; hint?
 export function SearchScreen() {
   const openAccount = useAudience((s) => s.openAccount)
   const openImported = useAudience((s) => s.openImported)
+  const [tab, setTab] = useState<'vk' | 'demo'>('vk')
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -92,7 +94,7 @@ export function SearchScreen() {
       <div className="relative z-10 mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pt-[max(env(safe-area-inset-top),40px)] pb-10 sm:pt-20">
         <div className="mb-8 text-center">
           <div className="glass mx-auto mb-5 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold text-muted">
-            <Sparkles className="h-3.5 w-3.5 text-accent" /> MVP · работает в браузере и на телефоне
+            <Sparkles className="h-3.5 w-3.5 text-accent" /> ВКонтакте · импорт файлов · демо
           </div>
           <h1 className="text-5xl font-extrabold tracking-tight sm:text-6xl">
             <span className="text-gradient">Audience X</span>
@@ -102,6 +104,29 @@ export function SearchScreen() {
           </p>
         </div>
 
+        <div className="glass mb-3 flex rounded-2xl p-1" role="tablist" aria-label="Источник">
+          {(
+            [
+              ['vk', 'ВКонтакте'],
+              ['demo', 'Демо'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl text-[15px] font-semibold transition-colors ${tab === k ? 'bg-white/12 text-ink' : 'text-muted hover:text-ink'}`}
+            >
+              {k === 'vk' ? <VkLogo className="h-5 w-6 text-[9px]" /> : <Sparkles className="h-4 w-4 text-accent" />}
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'vk' ? (
+          <VkSearch />
+        ) : (
         <div className="relative">
           <div className={`glass flex h-14 items-center gap-2 rounded-2xl px-4 transition-shadow ${focused ? 'shadow-[0_0_0_2px_var(--color-accent),0_20px_60px_-20px_rgba(152,135,239,0.6)]' : ''}`}>
             <AtSign className="h-5 w-5 shrink-0 text-faint" />
@@ -140,6 +165,7 @@ export function SearchScreen() {
             {clean && !matches.length && !validHandle && <div className="px-4 py-4 text-sm text-muted">Ник может содержать латиницу, цифры, точку и подчёркивание.</div>}
           </div>
         </div>
+        )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <button
@@ -193,18 +219,22 @@ export function SearchScreen() {
 
         <details className="glass group mt-4 rounded-2xl p-4 text-sm text-muted">
           <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-ink">
-            <Info className="h-4 w-4 text-accent" /> Откуда берутся данные и что пока демо
+            <Info className="h-4 w-4 text-accent" /> Откуда берутся данные
           </summary>
           <div className="mt-3 space-y-2 leading-relaxed">
             <p>
-              <b className="text-ink">Демо.</b> Аккаунты выше и их подписчики вымышлены: так видно, как работают поиск, фильтры и 3D-карта на 20 000 профилей.
+              <b className="text-ink">ВКонтакте.</b> Настоящие участники открытых сообществ и подписчики открытых страниц — через официальный VK API. Пол, дата рождения и город
+              берутся из профилей; кто скрыл их настройками приватности, остаётся «не указан» (пол тогда определяется по имени).
             </p>
             <p>
-              <b className="text-ink">Импорт.</b> Свой список можно загрузить файлом. Пол определяется по имени и нику (Катя, katya_s, Smirnova). Возраст — если он есть в файле или человек написал его в био.
+              <b className="text-ink">Импорт.</b> Свой список можно загрузить файлом: выгрузка Instagram (followers_1.json), CRM, программа лояльности.
             </p>
             <p>
-              <b className="text-ink">Instagram напрямую.</b> Официальный API Instagram не отдаёт списки подписчиков чужих аккаунтов, а пол и возраст отдельных людей там не публикуются вообще. Автоматический сбор (парсинг)
-              нарушает правила Instagram и приводит к блокировке аккаунта. Для реальных данных нужен законный источник — он подключается как отдельный провайдер.
+              <b className="text-ink">Демо.</b> Вымышленные аккаунты — чтобы посмотреть, как всё работает, без подключения.
+            </p>
+            <p>
+              <b className="text-ink">Instagram.</b> Официальный API не отдаёт списки подписчиков чужих аккаунтов, а сбор парсингом нарушает правила Instagram, поэтому напрямую он
+              не подключается — только через импорт выгрузки своего аккаунта.
             </p>
           </div>
         </details>

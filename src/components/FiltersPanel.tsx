@@ -12,6 +12,8 @@ interface Props {
   setFilters: (patch: Partial<Filters>) => void
   reset: () => void
   result: FilterResult | null
+  /** Есть ли у источника даты подписки. */
+  hasFollowDates?: boolean
 }
 
 function Section({ title, hint, children, onClear }: { title: string; hint?: string; children: React.ReactNode; onClear?: () => void }) {
@@ -342,7 +344,7 @@ function CityFilter({ filters, setFilters, result }: Props) {
   )
 }
 
-function ProfileFilter({ filters, setFilters }: Props) {
+function ProfileFilter({ filters, setFilters, hasFollowDates = true }: Props) {
   return (
     <Section title="Профиль">
       <Segmented
@@ -358,17 +360,21 @@ function ProfileFilter({ filters, setFilters }: Props) {
         <span className="text-[13px] text-ink">Только с фото профиля</span>
         <Toggle checked={filters.withAvatarOnly} onChange={(v) => setFilters({ withAvatarOnly: v })} />
       </label>
-      <div className="mt-4 mb-2 text-xs text-faint">Подписались</div>
-      <Segmented
-        value={filters.followedWithinDays}
-        onChange={(v) => setFilters({ followedWithinDays: v })}
-        options={[
-          [0, 'Всё время'],
-          [7, '7 дн.'],
-          [30, '30 дн.'],
-          [365, 'Год'],
-        ]}
-      />
+      {hasFollowDates && (
+        <>
+          <div className="mt-4 mb-2 text-xs text-faint">Подписались</div>
+          <Segmented
+            value={filters.followedWithinDays}
+            onChange={(v) => setFilters({ followedWithinDays: v })}
+            options={[
+              [0, 'Всё время'],
+              [7, '7 дн.'],
+              [30, '30 дн.'],
+              [365, 'Год'],
+            ]}
+          />
+        </>
+      )}
     </Section>
   )
 }

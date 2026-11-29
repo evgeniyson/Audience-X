@@ -140,6 +140,7 @@ export async function importFile(file: File): Promise<ImportResult> {
       postsCount: 0,
       isVerified: false,
       isDemo: false,
+      platform: 'import',
       hue: hashString(file.name) % 360,
     },
     followers,

@@ -193,7 +193,11 @@ function Stars({ points, mask, selected, onSelect, describe, interactive }: Prop
     const zoom = THREE.MathUtils.clamp(camera.position.length() / 16, 1, 1.7)
     u.uSize.value = (n > 15000 ? 2.3 : n > 5000 ? 2.8 : 3.4) * zoom
     if (!animating.current || !geom.current) return
-    const act = active.current
+    // Работаем с массивом, который реально привязан к геометрии (в dev StrictMode useMemo вызывается дважды).
+    const attr = geom.current.getAttribute('aActive') as THREE.BufferAttribute | undefined
+    if (!attr) return
+    const act = attr.array as Float32Array<ArrayBuffer>
+    active.current = act
     const k = Math.min(1, delta * 7)
     let moving = false
     for (let i = 0; i < act.length; i++) {
@@ -204,8 +208,7 @@ function Stars({ points, mask, selected, onSelect, describe, interactive }: Prop
         moving = true
       } else act[i] = target
     }
-    const attr = geom.current.getAttribute('aActive') as THREE.BufferAttribute | undefined
-    if (attr) attr.needsUpdate = true
+    attr.needsUpdate = true
     animating.current = moving
   })
 

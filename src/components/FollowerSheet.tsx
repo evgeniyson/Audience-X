@@ -60,7 +60,7 @@ export function FollowerSheet({ follower, account, starred, onClose, onStar }: P
             </button>
 
             <div className="flex flex-col items-center px-6 pt-6 pb-4 text-center">
-              <Avatar name={displayName(follower)} seed={follower.username} hasAvatar={follower.hasAvatar} size={92} ring={GENDER_META[follower.gender].color} />
+              <Avatar name={displayName(follower)} seed={follower.username} hasAvatar={follower.hasAvatar} src={follower.photoUrl} size={92} ring={GENDER_META[follower.gender].color} />
               <div className="mt-4 flex items-center gap-1.5 text-xl font-bold text-ink">
                 {follower.username}
                 {follower.isVerified && <BadgeCheck className="h-5 w-5 text-male" />}
@@ -92,7 +92,7 @@ export function FollowerSheet({ follower, account, starred, onClose, onStar }: P
                   {GENDER_META[follower.gender].glyph} {GENDER_META[follower.gender].label}
                 </span>
                 <div className="text-xs text-faint">
-                  {GENDER_SOURCE_LABEL[follower.genderSource]}
+                  {follower.genderSource === 'data' && account?.platform === 'vk' ? 'указан в профиле VK' : GENDER_SOURCE_LABEL[follower.genderSource]}
                   {follower.gender !== 'unknown' && follower.genderSource !== 'data' && ` · уверенность ${Math.round(follower.genderConfidence * 100)}%`}
                 </div>
               </Row>
@@ -101,7 +101,7 @@ export function FollowerSheet({ follower, account, starred, onClose, onStar }: P
                 {follower.age !== undefined ? (
                   <>
                     {follower.age} {plural(follower.age, ['год', 'года', 'лет'])}
-                    <div className="text-xs text-faint">{follower.ageSource && AGE_SOURCE_LABEL[follower.ageSource]}</div>
+                    <div className="text-xs text-faint">{follower.ageSource === 'data' && account?.platform === 'vk' ? 'по дате рождения в профиле' : follower.ageSource && AGE_SOURCE_LABEL[follower.ageSource]}</div>
                   </>
                 ) : (
                   <span className="text-faint">не указан</span>
@@ -121,24 +121,24 @@ export function FollowerSheet({ follower, account, starred, onClose, onStar }: P
               </button>
               <button
                 onClick={() => {
-                  void navigator.clipboard?.writeText(follower.username).then(() => setCopied(true))
+                  void navigator.clipboard?.writeText(follower.profileUrl ?? follower.username).then(() => setCopied(true))
                 }}
                 className="flex h-12 items-center justify-center gap-2 rounded-xl border border-line text-sm font-semibold text-ink hover:bg-white/5"
               >
-                <Copy className="h-4 w-4" /> {copied ? 'Скопировано' : 'Копировать ник'}
+                <Copy className="h-4 w-4" /> {copied ? 'Скопировано' : account?.platform === 'vk' ? 'Копировать ссылку' : 'Копировать ник'}
               </button>
               {account?.isDemo ? (
                 <div className="col-span-2 rounded-xl bg-white/[0.04] px-3 py-2.5 text-center text-xs text-faint">
-                  Это вымышленный демо-профиль — ссылки на Instagram нет, чтобы не вести на страницы реальных людей.
+                  Это вымышленный демо-профиль — ссылки нет, чтобы не вести на страницы реальных людей.
                 </div>
               ) : (
                 <a
-                  href={`https://instagram.com/${encodeURIComponent(follower.username)}`}
+                  href={follower.profileUrl ?? `https://instagram.com/${encodeURIComponent(follower.username)}`}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="brand-gradient col-span-2 flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-bold text-white"
+                  className={`col-span-2 flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-bold text-white ${account?.platform === 'vk' ? 'bg-[#0077ff] hover:bg-[#0069e0]' : 'brand-gradient'}`}
                 >
-                  <ExternalLink className="h-4 w-4" /> Открыть профиль в Instagram
+                  <ExternalLink className="h-4 w-4" /> {account?.platform === 'vk' ? 'Открыть профиль ВКонтакте' : 'Открыть профиль в Instagram'}
                 </a>
               )}
             </div>

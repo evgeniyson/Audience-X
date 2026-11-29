@@ -20,6 +20,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 846,
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: 28,
   },
   {
@@ -33,6 +34,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 1204,
     isVerified: true,
     isDemo: true,
+    platform: 'demo',
     hue: 18,
   },
   {
@@ -46,6 +48,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 233,
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: 36,
   },
   {
@@ -59,6 +62,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 1530,
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: 200,
   },
   {
@@ -72,6 +76,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 690,
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: 140,
   },
   {
@@ -85,6 +90,7 @@ export const DEMO_ACCOUNTS: Account[] = [
     postsCount: 980,
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: 320,
   },
 ]
@@ -272,6 +278,7 @@ export function demoAccountFor(username: string): Account {
     postsCount: rng.int(20, 1500),
     isVerified: false,
     isDemo: true,
+    platform: 'demo',
     hue: rng.int(0, 360),
   }
 }

@@ -27,7 +27,7 @@ function Row({ f, active, starred, onSelect, onStar }: { f: Follower; active: bo
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), onSelect())}
       className={`group flex h-full cursor-pointer items-center gap-3 rounded-2xl px-3 transition-colors ${active ? 'bg-white/10' : 'hover:bg-white/[0.05]'}`}
     >
-      <Avatar name={displayName(f)} seed={f.username} hasAvatar={f.hasAvatar} size={46} ring={g.color} />
+      <Avatar name={displayName(f)} seed={f.username} hasAvatar={f.hasAvatar} src={f.photoUrl} size={46} ring={g.color} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-[15px] font-semibold text-ink">{f.username}</span>

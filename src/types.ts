@@ -6,7 +6,10 @@ export type AgeSource = 'data' | 'bio'
 /** Как определили пол. */
 export type GenderSource = 'data' | 'first-name' | 'surname' | 'username' | 'none'
 
+export type Platform = 'demo' | 'vk' | 'import'
+
 export interface Account {
+  platform: Platform
   username: string
   fullName: string
   category: string
@@ -20,6 +23,14 @@ export interface Account {
   isDemo: boolean
   /** Цвета градиента аватарки. */
   hue: number
+  /** Аватар сообщества (для реальных источников). */
+  photoUrl?: string
+  /** Ссылка на страницу аккаунта/сообщества. */
+  profileUrl?: string
+  /** Id в источнике (например, числовой id сообщества VK). */
+  sourceId?: string
+  /** Сколько подписчиков реально можно загрузить (лимит приложения). */
+  loadLimit?: number
 }
 
 /** Сырой профиль подписчика — то, что отдаёт источник данных. */
@@ -40,6 +51,10 @@ export interface RawFollower {
   gender?: Gender
   followers?: number
   following?: number
+  /** Настоящее фото профиля (для реальных источников). */
+  photoUrl?: string
+  /** Ссылка на профиль человека в источнике. */
+  profileUrl?: string
 }
 
 /** Подписчик после обогащения: распознаны пол, имя, возраст, подготовлен поисковый индекс. */
