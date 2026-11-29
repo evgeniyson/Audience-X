@@ -51,6 +51,17 @@ describe('resolve', () => {
     expect(r.reason).toMatch(/скрыло/)
   })
 
+  it('ограничение частоты при проверке не блокирует загрузку', async () => {
+    stubVk((method) => {
+      if (method === 'groups.getById') return { response: { groups: [{ id: 7, name: 'Кофейня', is_closed: 0, members_count: 500 }] } }
+      if (method === 'groups.getMembers') return { error: { error_code: 9, error_msg: 'Flood control' } }
+      throw new Error(method)
+    })
+    const r = await resolve('club7')
+    expect(r.available).toBe(true)
+    expect(r.account.followersCount).toBe(500)
+  })
+
   it('без ключа — понятная ошибка 503', async () => {
     delete process.env.VK_TOKEN
     const err = await resolve('cofecafe').catch((e) => e)

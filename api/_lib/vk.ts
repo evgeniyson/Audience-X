@@ -38,7 +38,7 @@ export async function vk<T>(method: string, params: Record<string, string | numb
     const json = (await res.json()) as { response?: T; error?: { error_code: number; error_msg: string } }
     if (json.error) {
       // 6 — слишком много запросов в секунду: подождать и повторить.
-      if (json.error.error_code === 6 && attempt < 4) {
+      if ((json.error.error_code === 6 || (json.error.error_code === 9 && attempt < 2)) && attempt < 4) {
         await sleep(350 * (attempt + 1))
         continue
       }
@@ -63,8 +63,9 @@ export function humanError(e: unknown): { status: number; error: string; code?: 
       return { status: 404, error: 'Страница удалена или заблокирована.', code: e.code }
     case 30:
       return { status: 403, error: 'Это закрытый профиль — его подписчики недоступны.', code: e.code }
+    case 9:
     case 29:
-      return { status: 429, error: 'VK временно ограничил количество запросов. Попробуйте через несколько минут.', code: e.code }
+      return { status: 429, error: 'VK временно ограничил запросы к этому сообществу. Попробуйте через несколько минут.', code: e.code }
     case 100:
     case 113:
       return { status: 404, error: 'Не нашёл такое сообщество или страницу во ВКонтакте.', code: e.code }
@@ -269,6 +270,8 @@ async function probeMembers(kind: 'group' | 'user', id: number): Promise<{ avail
   } catch (e) {
     const h = humanError(e)
     if (h.status === 503) throw e
+    // Ограничение частоты (6, 9, 29) — временное: не блокируем, загрузка сама повторит запросы.
+    if (e instanceof VkError && [6, 9, 29].includes(e.code)) return { available: true }
     return { available: false, reason: h.error }
   }
 }
