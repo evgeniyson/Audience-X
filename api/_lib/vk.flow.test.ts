@@ -64,7 +64,7 @@ describe('loadMembers', () => {
       if (method === 'execute') return { response: { count: 25000, items: Array.from({ length: 10000 }, (_, i) => user(i + 1, i % 2 ? 2 : 1)), next: 10000 } }
       throw new Error(method)
     })
-    const page = await loadMembers('group', 99, 0)
+    const page = await loadMembers('group', 99, 0, 10)
     expect(calls).toEqual(['execute'])
     expect(page.items).toHaveLength(10000)
     expect(page.next).toBe(10000)

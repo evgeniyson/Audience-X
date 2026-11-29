@@ -278,45 +278,42 @@ export interface MembersPage {
   next: number | null
 }
 
+/** Сколько страниц по 1000 человек грузим за один вызов функции (клиент делает несколько вызовов параллельно). */
+export const DEFAULT_PAGES = 4
+
 /**
- * Загружает до `pages` страниц по 1000 человек.
- * Для сообществ использует execute (до 25 вызовов за один запрос к VK), иначе — по одной странице.
+ * Загружает до `pages` страниц по 1000 человек одним запросом execute (до 25 вызовов внутри VK),
+ * а если execute недоступен — обычными запросами по одной странице.
  */
-export async function loadMembers(kind: 'group' | 'user', id: number, offset: number, pages = 10): Promise<MembersPage> {
+export async function loadMembers(kind: 'group' | 'user', id: number, offset: number, pages = DEFAULT_PAGES): Promise<MembersPage> {
   const limit = LOAD_LIMIT
   const users: VkUser[] = []
   let total = 0
   let off = offset
+  const call = kind === 'group' ? `API.groups.getMembers({"group_id": ${id}` : `API.users.getFollowers({"user_id": ${id}`
 
-  if (kind === 'group') {
-    const code = `
-      var off = ${off}; var total = 0; var items = []; var i = 0;
-      while (i < ${pages}) {
-        var r = API.groups.getMembers({"group_id": ${id}, "offset": off, "count": ${PAGE}, "fields": "${USER_FIELDS}"});
-        total = r.count;
-        items = items + r.items;
-        off = off + ${PAGE};
-        i = i + 1;
-        if (off >= total || off >= ${limit}) { i = ${pages}; }
-      }
-      return {"count": total, "items": items, "next": off};`
-    try {
-      const r = await vk<{ count: number; items: VkUser[]; next: number } & { execute_errors?: unknown }>('execute', { code })
-      if (r && typeof r.count === 'number') {
-        users.push(...(r.items ?? []))
-        total = r.count
-        off = r.next
-      } else throw new VkError(15, 'access denied')
-    } catch (e) {
-      // Если execute недоступен с этим ключом — грузим обычными запросами.
-      if (!(e instanceof VkError) || [5, 29, -1].includes(e.code)) throw e
-      const r = await pagesSequential(kind, id, off, 3)
-      users.push(...r.users)
-      total = r.total
-      off = r.next
+  const code = `
+    var off = ${off}; var total = 0; var items = []; var i = 0;
+    while (i < ${pages}) {
+      var r = ${call}, "offset": off, "count": ${PAGE}, "fields": "${USER_FIELDS}"});
+      total = r.count;
+      items = items + r.items;
+      off = off + ${PAGE};
+      i = i + 1;
+      if (off >= total || off >= ${limit}) { i = ${pages}; }
     }
-  } else {
-    const r = await pagesSequential(kind, id, off, 3)
+    return {"count": total, "items": items, "next": off};`
+  try {
+    const r = await vk<{ count: number; items: VkUser[]; next: number } & { execute_errors?: unknown }>('execute', { code })
+    if (r && typeof r.count === 'number') {
+      users.push(...(r.items ?? []))
+      total = r.count
+      off = r.next
+    } else throw new VkError(15, 'access denied')
+  } catch (e) {
+    // Если execute недоступен с этим ключом — грузим обычными запросами.
+    if (!(e instanceof VkError) || [5, 29, -1].includes(e.code)) throw e
+    const r = await pagesSequential(kind, id, off, Math.min(pages, 3))
     users.push(...r.users)
     total = r.total
     off = r.next
