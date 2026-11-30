@@ -51,15 +51,40 @@ describe('resolve', () => {
     expect(r.reason).toMatch(/скрыло/)
   })
 
-  it('ограничение частоты при проверке не блокирует загрузку', async () => {
+  it('кратковременное ограничение (29) при проверке не блокирует загрузку', async () => {
     stubVk((method) => {
       if (method === 'groups.getById') return { response: { groups: [{ id: 7, name: 'Кофейня', is_closed: 0, members_count: 500 }] } }
-      if (method === 'groups.getMembers') return { error: { error_code: 9, error_msg: 'Flood control' } }
+      if (method === 'groups.getMembers') return { error: { error_code: 29, error_msg: 'Rate limit reached' } }
       throw new Error(method)
     })
     const r = await resolve('club7')
     expect(r.available).toBe(true)
     expect(r.account.followersCount).toBe(500)
+  })
+
+  it('блок метода (9, flood control) — честно «недоступно», без повторов', async () => {
+    const calls = stubVk((method) => {
+      if (method === 'groups.getById') return { response: { groups: [{ id: 7, name: 'Кофейня', is_closed: 0, members_count: 500 }] } }
+      if (method === 'groups.getMembers') return { error: { error_code: 9, error_msg: 'Flood control' } }
+      throw new Error(method)
+    })
+    const r = await resolve('club7')
+    expect(r.available).toBe(false)
+    expect(r.reason).toMatch(/ошибка 9/)
+    expect(calls.filter((c) => c === 'groups.getMembers')).toHaveLength(1)
+  })
+
+  it('загрузка сообщества: не больше 3 вызовов getMembers за запрос', async () => {
+    let code = ''
+    stubVk((method, p) => {
+      if (method === 'execute') {
+        code = String(p.get('code'))
+        return { response: { count: 100, items: [user(1)], next: 1000 } }
+      }
+      throw new Error(method)
+    })
+    await loadMembers('group', 5, 0, 10)
+    expect(code).toContain('while (i < 3)')
   })
 
   it('без ключа — понятная ошибка 503', async () => {

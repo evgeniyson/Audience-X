@@ -52,6 +52,7 @@ async function retrying<T>(fn: () => Promise<T>, signal: AbortSignal, attempts =
     try {
       return await fn()
     } catch (e) {
+      // 423 — VK заблокировал метод (ошибка 9): повторы только продлевают блок, поэтому не повторяем.
       const temporary = e instanceof HttpError && (e.status === 0 || e.status === 429 || e.status >= 500)
       if (signal.aborted || !temporary || a >= attempts - 1) throw e
       await sleep(1500 * (a + 1))
@@ -63,33 +64,53 @@ async function retrying<T>(fn: () => Promise<T>, signal: AbortSignal, attempts =
  * Запускает задачи по смещениям параллельно (не больше `concurrency` одновременно, с паузой между стартами —
  * VK разрешает ~3 запроса в секунду) и отдаёт результаты по мере готовности.
  */
-async function* parallel<T>(offsets: number[], concurrency: number, run: (offset: number) => Promise<T>, signal: AbortSignal, more?: (r: T) => number[]) {
+/**
+ * Запускает задачи по смещениям: не больше `concurrency` одновременно и не чаще одной в `minIntervalMs`
+ * (+ случайная пауза). Результаты отдаёт по мере готовности.
+ */
+async function* parallel<T>(
+  offsets: number[],
+  opts: { concurrency: number; minIntervalMs: number },
+  run: (offset: number) => Promise<T>,
+  signal: AbortSignal,
+  more?: (r: T) => number[],
+) {
   const pending = new Map<number, Promise<{ offset: number; r: T }>>()
   let next = 0
-  const launch = () => {
+  let lastLaunch = 0
+  const launch = async () => {
+    const wait = lastLaunch + opts.minIntervalMs + Math.random() * 400 - Date.now()
+    if (wait > 0) await sleep(wait)
+    lastLaunch = Date.now()
     const offset = offsets[next++]
     pending.set(
       offset,
       run(offset).then((r) => ({ offset, r })),
     )
   }
-  while (pending.size < concurrency && next < offsets.length) {
-    launch()
-    if (next < offsets.length) await sleep(380)
-  }
+  while (pending.size < opts.concurrency && next < offsets.length && !signal.aborted) await launch()
   while (pending.size) {
     if (signal.aborted) return
     const { offset, r } = await Promise.race(pending.values())
     pending.delete(offset)
     if (more) offsets.push(...more(r))
-    if (next < offsets.length) launch()
     yield { offset, r }
+    if (next < offsets.length && !signal.aborted) await launch()
   }
 }
 
-// ───────────────────────── загрузка аудитории ─────────────────────────
+/**
+ * Темп запросов к VK. groups.getMembers VK ограничивает строже всего (≈2,5 вызова/с → блок на сутки),
+ * поэтому сообщества грузим по одному запросу на 3 страницы не чаще раза в ~3,3 с (≈0,9 вызова в секунду).
+ */
+const PACE = {
+  group: { step: 3000, pages: 3, concurrency: 1, minIntervalMs: 3300 },
+  user: { step: 4000, pages: 4, concurrency: 2, minIntervalMs: 1200 },
+  groupIds: { step: 5000, pages: 5, concurrency: 1, minIntervalMs: 5500 },
+  userIds: { step: 10000, pages: 10, concurrency: 1, minIntervalMs: 2500 },
+}
 
-const STEP = 4000
+// ───────────────────────── загрузка аудитории ─────────────────────────
 
 async function loadVk(account: Account, limit: number, refresh: boolean, sess: number, signal: AbortSignal) {
   const sourceId = account.sourceId!
@@ -111,6 +132,8 @@ async function loadVk(account: Account, limit: number, refresh: boolean, sess: n
     }
   }
 
+  const pace = sourceId.startsWith('group:') ? PACE.group : PACE.user
+  const STEP = pace.step
   let end = Math.max(1, Math.min(account.followersCount, limit))
   const offsets: number[] = []
   for (let o = 0; o < end; o += STEP) offsets.push(o)
@@ -119,10 +142,10 @@ async function loadVk(account: Account, limit: number, refresh: boolean, sess: n
 
   type Page = { total: number; items: RawFollower[]; next: number | null }
   const fetchPage = (offset: number) =>
-    retrying(() => getJson<Page>(`/api/vk/members?source=${encodeURIComponent(sourceId)}&offset=${offset}&pages=${STEP / 1000}`, signal), signal)
+    retrying(() => getJson<Page>(`/api/vk/members?source=${encodeURIComponent(sourceId)}&offset=${offset}&pages=${pace.pages}`, signal), signal)
 
   try {
-    for await (const { offset, r } of parallel(offsets, 3, fetchPage, signal, (page) => {
+    for await (const { offset, r } of parallel(offsets, pace, fetchPage, signal, (page) => {
       // В сообществе больше людей, чем было в карточке, — догружаем хвост.
       const add: number[] = []
       const realEnd = Math.min(page.total, limit)
@@ -160,6 +183,9 @@ async function loadDemo(account: Account, limit: number, sess: number, signal: A
 
 // ───────────────────────── пересечения сообществ ─────────────────────────
 
+/** Сколько id второго сообщества загружаем для сравнения (бережно к лимитам VK: ~1 000 id в секунду). */
+const OVERLAP_LIMIT = 300_000
+
 async function loadOverlap(sourceId: string, refresh: boolean): Promise<number> {
   if (!refresh) {
     const c = await cache.getIds(sourceId)
@@ -171,15 +197,18 @@ async function loadOverlap(sourceId: string, refresh: boolean): Promise<number> 
   }
   const ctl = new AbortController()
   type Page = { total: number; ids: number[]; next: number | null }
-  const get = (offset: number) => retrying(() => getJson<Page>(`/api/vk/ids?source=${encodeURIComponent(sourceId)}&offset=${offset}`, ctl.signal), ctl.signal)
+  const pace = sourceId.startsWith('group:') ? PACE.groupIds : PACE.userIds
+  const get = (offset: number) =>
+    retrying(() => getJson<Page>(`/api/vk/ids?source=${encodeURIComponent(sourceId)}&offset=${offset}&pages=${pace.pages}`, ctl.signal), ctl.signal)
   const first = await get(0)
   const all: number[] = [...first.ids]
   const total = first.total
   emit({ t: 'overlap-progress', sourceId, loaded: all.length, total, done: false })
   if (first.next !== null) {
     const offsets: number[] = []
-    for (let o = first.next; o < Math.min(total, 1_000_000); o += 25_000) offsets.push(o)
-    for await (const { r } of parallel(offsets, 3, get, ctl.signal)) {
+    for (let o = first.next; o < Math.min(total, OVERLAP_LIMIT); o += pace.step) offsets.push(o)
+    await sleep(pace.minIntervalMs)
+    for await (const { r } of parallel(offsets, pace, get, ctl.signal)) {
       for (const id of r.ids) all.push(id)
       emit({ t: 'overlap-progress', sourceId, loaded: all.length, total, done: false })
     }

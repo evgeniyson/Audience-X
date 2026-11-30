@@ -129,7 +129,9 @@ function TopBar({ onExport, canExport }: { onExport: () => void; canExport: bool
               <span className="tabular-nums">
                 Загружено {formatNumber(loading.loaded)} из {formatNumber(loading.total)}
               </span>
-              <span className="hidden text-faint sm:inline">· фильтры уже работают</span>
+              <span className="hidden text-faint sm:inline">
+                {account.sourceId?.startsWith('group:') ? '· бережный темп, чтобы VK не ограничил доступ · ' : '· '}фильтры уже работают
+              </span>
               <button onClick={stopLoading} className="ml-auto flex items-center gap-1 rounded-full border border-line px-2.5 py-0.5 font-semibold text-ink hover:bg-white/10">
                 <Square className="h-3 w-3" fill="currentColor" /> Стоп
               </button>

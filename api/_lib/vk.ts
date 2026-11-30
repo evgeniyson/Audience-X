@@ -38,7 +38,7 @@ export async function vk<T>(method: string, params: Record<string, string | numb
     const json = (await res.json()) as { response?: T; error?: { error_code: number; error_msg: string } }
     if (json.error) {
       // 6 — слишком много запросов в секунду: подождать и повторить.
-      if ((json.error.error_code === 6 || (json.error.error_code === 9 && attempt < 2)) && attempt < 4) {
+      if (json.error.error_code === 6 && attempt < 4) {
         await sleep(350 * (attempt + 1))
         continue
       }
@@ -64,8 +64,14 @@ export function humanError(e: unknown): { status: number; error: string; code?: 
     case 30:
       return { status: 403, error: 'Это закрытый профиль — его подписчики недоступны.', code: e.code }
     case 9:
+      return {
+        status: 423,
+        error:
+          'ВКонтакте временно ограничил загрузку участников сообществ для подключённого ключа (ошибка 9 «Flood control»). Обычно это снимается в течение суток. Подписчики личных страниц и сообщества из кеша доступны.',
+        code: e.code,
+      }
     case 29:
-      return { status: 429, error: 'VK временно ограничил запросы к этому сообществу. Попробуйте через несколько минут.', code: e.code }
+      return { status: 429, error: 'VK временно ограничил количество запросов. Попробуйте через несколько минут.', code: e.code }
     case 100:
     case 113:
       return { status: 404, error: 'Не нашёл такое сообщество или страницу во ВКонтакте.', code: e.code }
@@ -270,8 +276,8 @@ async function probeMembers(kind: 'group' | 'user', id: number): Promise<{ avail
   } catch (e) {
     const h = humanError(e)
     if (h.status === 503) throw e
-    // Ограничение частоты (6, 9, 29) — временное: не блокируем, загрузка сама повторит запросы.
-    if (e instanceof VkError && [6, 9, 29].includes(e.code)) return { available: true }
+    // Кратковременные ограничения (6, 29) не блокируют: загрузка сама подождёт и повторит.
+    if (e instanceof VkError && [6, 29].includes(e.code)) return { available: true }
     return { available: false, reason: h.error }
   }
 }
@@ -322,14 +328,20 @@ export interface MembersPage {
   next: number | null
 }
 
-/** Сколько страниц по 1000 человек грузим за один вызов функции (клиент делает несколько вызовов параллельно). */
-export const DEFAULT_PAGES = 4
+/**
+ * Сколько страниц по 1000 человек грузим за один вызов функции.
+ * groups.getMembers VK ограничивает строже всего: при ~2,5 вызова в секунду ключ блокируется (ошибка 9) примерно на сутки.
+ * Поэтому для сообществ — не больше 3 страниц за запрос, а клиент делает запросы по одному с паузами (≈1 вызов в секунду).
+ */
+export const DEFAULT_PAGES = 3
+export const MAX_GROUP_PAGES = 3
 
 /**
  * Загружает до `pages` страниц по 1000 человек одним запросом execute (до 25 вызовов внутри VK),
  * а если execute недоступен — обычными запросами по одной странице.
  */
 export async function loadMembers(kind: 'group' | 'user', id: number, offset: number, pages = DEFAULT_PAGES): Promise<MembersPage> {
+  pages = Math.min(pages, kind === 'group' ? MAX_GROUP_PAGES : 10)
   const limit = LOAD_LIMIT
   const users: VkUser[] = []
   let total = 0
@@ -375,7 +387,8 @@ export interface IdsPage {
 }
 
 /** Только id участников (без полей) — для пересечения сообществ. До 25 000 за запрос. */
-export async function loadIds(kind: 'group' | 'user', id: number, offset: number, pages = 25): Promise<IdsPage> {
+export async function loadIds(kind: 'group' | 'user', id: number, offset: number, pages = 5): Promise<IdsPage> {
+  pages = Math.min(pages, kind === 'group' ? 5 : 10)
   const call = kind === 'group' ? `API.groups.getMembers({"group_id": ${id}` : `API.users.getFollowers({"user_id": ${id}`
   const code = `
     var off = ${offset}; var total = 0; var items = []; var i = 0;
