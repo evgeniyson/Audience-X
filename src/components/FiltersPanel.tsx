@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Check, ChevronDown, Loader2, Plus, RotateCcw, Search, X } from 'lucide-react'
+import { AlertTriangle, Ban, Check, ChevronDown, Loader2, Plus, RotateCcw, Search, X } from 'lucide-react'
 import { AGE_MAX, AGE_MIN, type Account, type DeviceGroup, type Filters } from '../types'
 import type { FilterResult } from '../engine/store'
 import { DEVICE_CODES } from '../engine/store'
@@ -9,6 +9,7 @@ import { NAME_BY_ID, suggestNames } from '../data/names'
 import { fold, formatNumber } from '../lib/text'
 import { resolveVk, type VkResolved } from '../data/vk'
 import { useAudience } from '../store/useAudience'
+import { PresetsBar } from './PresetsBar'
 
 interface Props {
   filters: Filters
@@ -82,6 +83,43 @@ export function Chip({ active, onClick, children, color }: { active: boolean; on
     </button>
   )
 }
+
+type Tri = 'off' | 'in' | 'out'
+
+/** Чип с тремя состояниями: выбрать → исключить → снять. */
+export function TriChip({ state, onClick, children }: { state: Tri; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={state !== 'off'}
+      title={state === 'in' ? 'Ещё раз — исключить' : state === 'out' ? 'Исключено. Нажмите, чтобы снять' : 'Нажмите — выбрать, ещё раз — исключить'}
+      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors ${
+        state === 'in'
+          ? 'border-white/40 bg-white/14 text-ink'
+          : state === 'out'
+            ? 'border-[#eb6263]/60 bg-[#eb6263]/12 text-[#f4a5a5]'
+            : 'border-line bg-white/[0.03] text-muted hover:border-line-strong hover:text-ink'
+      }`}
+    >
+      {state === 'in' && <Check className="h-3.5 w-3.5 shrink-0" />}
+      {state === 'out' && <Ban className="h-3.5 w-3.5 shrink-0" />}
+      <span className={`inline-flex items-center gap-1.5 ${state === 'out' ? 'line-through decoration-1' : ''}`}>{children}</span>
+    </button>
+  )
+}
+
+function triOf<T>(inc: T[], exc: T[], v: T): Tri {
+  return inc.includes(v) ? 'in' : exc.includes(v) ? 'out' : 'off'
+}
+
+/** off → in → out → off */
+function cycle<T>(inc: T[], exc: T[], v: T): [T[], T[]] {
+  if (inc.includes(v)) return [inc.filter((x) => x !== v), [...exc, v]]
+  if (exc.includes(v)) return [inc, exc.filter((x) => x !== v)]
+  return [[...inc, v], exc]
+}
+
+const TRI_HINT = 'Нажатие — выбрать, второе — исключить («кроме»), третье — снять.'
 
 function Count({ n }: { n: number | undefined }) {
   return <span className="text-xs text-faint tabular-nums">{n === undefined ? '' : formatNumber(n)}</span>
@@ -226,10 +264,19 @@ function NameFilter({ filters, setFilters, result }: Props) {
   const counts = useMemo(() => new Map(result?.facets.names ?? []), [result])
   const suggestions = useMemo(() => suggestNames(q, 8), [q])
   const toggle = (id: number) => setFilters({ nameIds: toggleIn(filters.nameIds, id) })
-  const popular = (result?.facets.names ?? []).filter(([id]) => !filters.nameIds.includes(id)).slice(0, 14)
+  const cyc = (id: number) => {
+    const [inc, exc] = cycle(filters.nameIds, filters.exclude.nameIds, id)
+    setFilters({ nameIds: inc, exclude: { ...filters.exclude, nameIds: exc } })
+  }
+  const unexclude = (id: number) => setFilters({ exclude: { ...filters.exclude, nameIds: filters.exclude.nameIds.filter((x) => x !== id) } })
+  const popular = (result?.facets.names ?? []).filter(([id]) => !filters.nameIds.includes(id) && !filters.exclude.nameIds.includes(id)).slice(0, 14)
 
   return (
-    <Section title="Имя" hint="Уменьшительные и транслит учитываются: «Катя» = Екатерина = Katya = Kate." onClear={filters.nameIds.length ? () => setFilters({ nameIds: [] }) : undefined}>
+    <Section
+      title="Имя"
+      hint="Уменьшительные и транслит учитываются: «Катя» = Екатерина = Katya = Kate. Второе нажатие на частое имя — исключить."
+      onClear={filters.nameIds.length || filters.exclude.nameIds.length ? () => setFilters({ nameIds: [], exclude: { ...filters.exclude, nameIds: [] } }) : undefined}
+    >
       <div className="relative mb-3">
         <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
         <input
@@ -267,8 +314,15 @@ function NameFilter({ filters, setFilters, result }: Props) {
           ))}
         </div>
       )}
-      {filters.nameIds.length > 0 && (
+      {filters.nameIds.length + filters.exclude.nameIds.length > 0 && (
         <div className="mb-3 flex flex-wrap gap-2">
+          {filters.exclude.nameIds.map((id) => (
+            <button key={`x${id}`} onClick={() => unexclude(id)} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-[#eb6263]/60 bg-[#eb6263]/12 px-3 text-[13px] font-semibold text-[#f4a5a5]">
+              <Ban className="h-3.5 w-3.5" />
+              <span className="line-through decoration-1">{NAME_BY_ID.get(id)!.canonical}</span>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          ))}
           {filters.nameIds.map((id) => (
             <button key={id} onClick={() => toggle(id)} className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent/20 px-3 text-[13px] font-semibold text-ink">
               {NAME_BY_ID.get(id)!.canonical}
@@ -285,11 +339,11 @@ function NameFilter({ filters, setFilters, result }: Props) {
             {popular.map(([id, c]) => {
               const n = NAME_BY_ID.get(id)!
               return (
-                <Chip key={id} active={false} onClick={() => toggle(id)}>
+                <TriChip key={id} state="off" onClick={() => cyc(id)}>
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: GENDER_META[n.gender].color }} aria-hidden />
                   {n.canonical}
                   <Count n={c} />
-                </Chip>
+                </TriChip>
               )
             })}
           </div>
@@ -344,14 +398,28 @@ function LastSeenFilter({ filters, setFilters, result }: Props) {
 }
 
 function DeviceFilter({ filters, setFilters, result }: Props) {
+  const active = filters.devices.length + filters.exclude.devices.length > 0
   return (
-    <Section title="Устройство" collapsible active={filters.devices.length > 0} hint="С чего человек заходил последний раз." onClear={filters.devices.length ? () => setFilters({ devices: [] }) : undefined}>
+    <Section
+      title="Устройство"
+      collapsible
+      active={active}
+      hint={`С чего человек заходил последний раз. ${TRI_HINT}`}
+      onClear={active ? () => setFilters({ devices: [], exclude: { ...filters.exclude, devices: [] } }) : undefined}
+    >
       <div className="grid grid-cols-2 gap-1.5">
         {DEVICES.map((d: DeviceGroup) => (
-          <Chip key={d} active={filters.devices.includes(d)} onClick={() => setFilters({ devices: toggleIn(filters.devices, d) })}>
+          <TriChip
+            key={d}
+            state={triOf(filters.devices, filters.exclude.devices, d)}
+            onClick={() => {
+              const [inc, exc] = cycle(filters.devices, filters.exclude.devices, d)
+              setFilters({ devices: inc, exclude: { ...filters.exclude, devices: exc } })
+            }}
+          >
             {DEVICE_LABEL[d]}
             <Count n={result?.facets.devices[DEVICE_CODES.indexOf(d)]} />
-          </Chip>
+          </TriChip>
         ))}
       </div>
     </Section>
@@ -362,7 +430,8 @@ function ListFilter({
   title,
   values,
   selected,
-  onToggle,
+  excluded,
+  onCycle,
   onClear,
   search,
   hint,
@@ -370,23 +439,26 @@ function ListFilter({
   title: string
   values: Array<[string, number]>
   selected: string[]
-  onToggle: (v: string) => void
+  excluded: string[]
+  onCycle: (v: string) => void
   onClear: () => void
   search?: boolean
   hint?: string
 }) {
   const [all, setAll] = useState(false)
   const [q, setQ] = useState('')
-  const missing = selected.filter((c) => !values.some(([x]) => x === c)).map((c) => [c, 0] as [string, number])
-  let list = [...missing, ...values]
+  const pinned = [...selected, ...excluded].filter((c) => !values.some(([x]) => x === c)).map((c) => [c, 0] as [string, number])
+  let list = [...pinned, ...values]
   if (q) {
     const k = fold(q)
     list = list.filter(([v]) => fold(v).includes(k))
   }
   const shown = all || q ? list : list.slice(0, 8)
-  if (!values.length && !selected.length) return null
+  const active = selected.length + excluded.length > 0
+  if (!values.length && !active) return null
+  const badge = [...selected, ...excluded.map((x) => `не ${x}`)].join(', ')
   return (
-    <Section title={title} hint={hint} collapsible active={selected.length > 0} badge={selected.length ? selected.join(', ') : undefined} onClear={selected.length ? onClear : undefined}>
+    <Section title={title} hint={hint ? `${hint} ${TRI_HINT}` : TRI_HINT} collapsible active={active} badge={active ? badge : undefined} onClear={active ? onClear : undefined}>
       {search && values.length > 8 && (
         <div className="relative mb-2.5">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
@@ -395,10 +467,10 @@ function ListFilter({
       )}
       <div className="flex flex-wrap gap-1.5">
         {shown.map(([v, n]) => (
-          <Chip key={v} active={selected.includes(v)} onClick={() => onToggle(v)}>
+          <TriChip key={v} state={triOf(selected, excluded, v)} onClick={() => onCycle(v)}>
             {v}
             <Count n={n} />
-          </Chip>
+          </TriChip>
         ))}
         {!q && list.length > 8 && (
           <button onClick={() => setAll(!all)} className="min-h-9 px-2 text-[13px] font-semibold text-accent">
@@ -411,14 +483,28 @@ function ListFilter({
 }
 
 function RelationFilter({ filters, setFilters, result }: Props) {
+  const active = filters.relations.length + filters.exclude.relations.length > 0
   return (
-    <Section title="Семейное положение" collapsible active={filters.relations.length > 0} hint="Только у тех, кто сам указал это в профиле." onClear={filters.relations.length ? () => setFilters({ relations: [] }) : undefined}>
+    <Section
+      title="Семейное положение"
+      collapsible
+      active={active}
+      hint={`Только у тех, кто сам указал это в профиле. ${TRI_HINT}`}
+      onClear={active ? () => setFilters({ relations: [], exclude: { ...filters.exclude, relations: [] } }) : undefined}
+    >
       <div className="flex flex-wrap gap-1.5">
         {[1, 6, 2, 7, 3, 4, 8, 5].map((code) => (
-          <Chip key={code} active={filters.relations.includes(code)} onClick={() => setFilters({ relations: toggleIn(filters.relations, code) })}>
+          <TriChip
+            key={code}
+            state={triOf(filters.relations, filters.exclude.relations, code)}
+            onClick={() => {
+              const [inc, exc] = cycle(filters.relations, filters.exclude.relations, code)
+              setFilters({ relations: inc, exclude: { ...filters.exclude, relations: exc } })
+            }}
+          >
             {RELATION_LABEL[code]}
             <Count n={result?.facets.relations[code]} />
-          </Chip>
+          </TriChip>
         ))}
       </div>
     </Section>
@@ -614,8 +700,10 @@ export function FiltersPanel(props: Props) {
   const av = result?.availability
   const count = activeFilterCount(filters)
   const relationsCount = result ? result.facets.relations.slice(1).reduce((a, b) => a + b, 0) : 0
+  const account = useAudience((st) => st.account)
   return (
     <div>
+      <PresetsBar filters={filters} setFilters={setFilters} result={result} account={account} />
       <GenderFilter {...props} />
       <AgeFilter {...props} />
       <NameFilter {...props} />
@@ -627,8 +715,12 @@ export function FiltersPanel(props: Props) {
           title="Город"
           values={result?.facets.cities ?? []}
           selected={filters.cities}
-          onToggle={(v) => setFilters({ cities: toggleIn(filters.cities, v) })}
-          onClear={() => setFilters({ cities: [] })}
+          excluded={filters.exclude.cities}
+          onCycle={(v) => {
+            const [inc, exc] = cycle(filters.cities, filters.exclude.cities, v)
+            setFilters({ cities: inc, exclude: { ...filters.exclude, cities: exc } })
+          }}
+          onClear={() => setFilters({ cities: [], exclude: { ...filters.exclude, cities: [] } })}
           search
         />
       )}
@@ -637,19 +729,27 @@ export function FiltersPanel(props: Props) {
           title="Страна"
           values={result?.facets.countries ?? []}
           selected={filters.countries}
-          onToggle={(v) => setFilters({ countries: toggleIn(filters.countries, v) })}
-          onClear={() => setFilters({ countries: [] })}
+          excluded={filters.exclude.countries}
+          onCycle={(v) => {
+            const [inc, exc] = cycle(filters.countries, filters.exclude.countries, v)
+            setFilters({ countries: inc, exclude: { ...filters.exclude, countries: exc } })
+          }}
+          onClear={() => setFilters({ countries: [], exclude: { ...filters.exclude, countries: [] } })}
         />
       )}
-      {av?.relation && (relationsCount > 0 || filters.relations.length > 0) && <RelationFilter {...props} />}
+      {av?.relation && (relationsCount > 0 || filters.relations.length + filters.exclude.relations.length > 0) && <RelationFilter {...props} />}
       {av?.occupation && (
         <ListFilter
           title="Работа и учёба"
           hint="Компания, вуз или школа из профиля."
           values={result?.facets.occupations ?? []}
           selected={filters.occupations}
-          onToggle={(v) => setFilters({ occupations: toggleIn(filters.occupations, v) })}
-          onClear={() => setFilters({ occupations: [] })}
+          excluded={filters.exclude.occupations}
+          onCycle={(v) => {
+            const [inc, exc] = cycle(filters.occupations, filters.exclude.occupations, v)
+            setFilters({ occupations: inc, exclude: { ...filters.exclude, occupations: exc } })
+          }}
+          onClear={() => setFilters({ occupations: [], exclude: { ...filters.exclude, occupations: [] } })}
           search
         />
       )}

@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { ArrowLeft, ChevronDown, Database, Download, Eye, EyeOff, Layers, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Star, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Database, Download, Eye, EyeOff, Layers, Maximize2, RefreshCw, Search, SlidersHorizontal, Sparkles, Square, Star, X } from 'lucide-react'
 import { useAudience } from '../store/useAudience'
 import { activeFilterCount, DEVICE_LABEL, RELATION_LABEL, timeAgo } from '../lib/filterUtils'
-import { AGE_MAX, AGE_MIN, type Filters, type GalaxyColor, type GalaxyLayout, type SortKey } from '../types'
+import { AGE_MAX, AGE_MIN, DEFAULT_FILTERS, type BubbleDim, type DotColor, type Filters, type Follower, type SortKey } from '../types'
 import { GENDER_META } from '../lib/meta'
 import { NAME_BY_ID } from '../data/names'
 import { formatCompact, formatNumber, plural } from '../lib/text'
@@ -15,42 +15,54 @@ import { useMediaQuery } from '../lib/useMediaQuery'
 import { call } from '../engine/client'
 import { useRow } from '../engine/rows'
 import type { FilterResult } from '../engine/store'
-import type { GalaxyLabel, LabelAction, Legend } from '../engine/layout'
+import type { Legend } from '../engine/colors'
+import type { BubbleAction, BubbleNode } from '../engine/bubbles'
 
-const Galaxy = lazy(() => import('./three/Galaxy').then((m) => ({ default: m.Galaxy })))
+const Bubbles = lazy(() => import('./three/Bubbles').then((m) => ({ default: m.Bubbles })))
 
-function toggleIn<T>(list: T[], v: T): T[] {
-  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]
-}
-
-function labelActive(a: LabelAction | undefined, f: Filters): boolean {
-  if (!a) return false
-  switch (a.type) {
+/** Нажатие на пузырь → фильтр этого сегмента. */
+function bubblePatch(a: BubbleAction): Partial<Filters> {
+  switch (a.dim) {
     case 'gender':
-      return f.genders.includes(a.value)
+      return { genders: [a.value] }
     case 'age':
-      return f.ageMin === a.min && f.ageMax === a.max
+      return { ageMin: a.min, ageMax: a.max, includeUnknownAge: false }
     case 'city':
-      return f.cities.includes(a.value)
+      return { cities: [a.value] }
+    case 'country':
+      return { countries: [a.value] }
+    case 'occupation':
+      return { occupations: [a.value] }
     case 'device':
-      return f.devices.includes(a.value)
-    case 'lastSeen':
-      return f.lastSeenWithinDays === a.days
+      return { devices: [a.value] }
+    case 'relation':
+      return { relations: [a.value] }
+    case 'activity':
+      return { lastSeenWithinDays: a.days }
   }
 }
 
-function labelPatch(a: LabelAction, f: Filters): Partial<Filters> {
-  switch (a.type) {
+/** Фильтр по измерению группировки — для хлебных крошек. */
+function dimCrumb(dim: BubbleDim, f: Filters): { label: string; clear: Partial<Filters> } | null {
+  switch (dim) {
     case 'gender':
-      return { genders: toggleIn(f.genders, a.value) }
+      return f.genders.length ? { label: f.genders.map((g) => GENDER_META[g].plural).join(', '), clear: { genders: [] } } : null
     case 'age':
-      return labelActive(a, f) ? { ageMin: AGE_MIN, ageMax: AGE_MAX } : { ageMin: a.min, ageMax: a.max }
+      return f.ageMin > AGE_MIN || f.ageMax < AGE_MAX
+        ? { label: `${f.ageMin}${f.ageMax >= AGE_MAX ? '+' : `–${f.ageMax}`} лет`, clear: { ageMin: AGE_MIN, ageMax: AGE_MAX, includeUnknownAge: true } }
+        : null
     case 'city':
-      return { cities: toggleIn(f.cities, a.value) }
+      return f.cities.length ? { label: f.cities.join(', '), clear: { cities: [] } } : null
+    case 'country':
+      return f.countries.length ? { label: f.countries.join(', '), clear: { countries: [] } } : null
+    case 'occupation':
+      return f.occupations.length ? { label: f.occupations.join(', '), clear: { occupations: [] } } : null
     case 'device':
-      return { devices: toggleIn(f.devices, a.value) }
-    case 'lastSeen':
-      return { lastSeenWithinDays: labelActive(a, f) ? 0 : a.days }
+      return f.devices.length ? { label: f.devices.map((d) => DEVICE_LABEL[d]).join(', '), clear: { devices: [] } } : null
+    case 'relation':
+      return f.relations.length ? { label: f.relations.map((r) => RELATION_LABEL[r]).join(', '), clear: { relations: [] } } : null
+    case 'activity':
+      return f.lastSeenWithinDays ? { label: `в сети за ${f.lastSeenWithinDays === 1 ? 'сутки' : `${f.lastSeenWithinDays} дн.`}`, clear: { lastSeenWithinDays: 0 } } : null
   }
 }
 
@@ -72,6 +84,14 @@ function useChips(filters: Filters, setFilters: (p: Partial<Filters>) => void) {
   if (f.minFollowers) chips.push({ key: 'mf', label: `${formatNumber(f.minFollowers)}+ подписчиков`, clear: () => setFilters({ minFollowers: 0 }) })
   for (const o of f.overlaps)
     chips.push({ key: `x-${o.sourceId}`, label: `${o.mode === 'in' ? '∩' : '∖'} ${o.title}`, color: '#0077ff', clear: () => useAudience.getState().removeOverlap(o.sourceId) })
+  const ex = f.exclude
+  const EXC = '#eb6263'
+  for (const id of ex.nameIds) chips.push({ key: `xn-${id}`, label: `не ${NAME_BY_ID.get(id)!.canonical}`, color: EXC, clear: () => setFilters({ exclude: { ...ex, nameIds: ex.nameIds.filter((x) => x !== id) } }) })
+  for (const c of ex.cities) chips.push({ key: `xc-${c}`, label: `не ${c}`, color: EXC, clear: () => setFilters({ exclude: { ...ex, cities: ex.cities.filter((x) => x !== c) } }) })
+  for (const c of ex.countries) chips.push({ key: `xk-${c}`, label: `не ${c}`, color: EXC, clear: () => setFilters({ exclude: { ...ex, countries: ex.countries.filter((x) => x !== c) } }) })
+  for (const r of ex.relations) chips.push({ key: `xr-${r}`, label: `не «${RELATION_LABEL[r]}»`, color: EXC, clear: () => setFilters({ exclude: { ...ex, relations: ex.relations.filter((x) => x !== r) } }) })
+  for (const d of ex.devices) chips.push({ key: `xd-${d}`, label: `не ${DEVICE_LABEL[d]}`, color: EXC, clear: () => setFilters({ exclude: { ...ex, devices: ex.devices.filter((x) => x !== d) } }) })
+  for (const o of ex.occupations) chips.push({ key: `xo-${o}`, label: `не ${o}`, color: EXC, clear: () => setFilters({ exclude: { ...ex, occupations: ex.occupations.filter((x) => x !== o) } }) })
   if (f.privacy !== 'all') chips.push({ key: 'p', label: f.privacy === 'public' ? 'Открытые' : 'Закрытые', clear: () => setFilters({ privacy: 'all' }) })
   if (f.withAvatarOnly) chips.push({ key: 'av', label: 'С фото', clear: () => setFilters({ withAvatarOnly: false }) })
   if (f.followedWithinDays) chips.push({ key: 'fd', label: `Подписались за ${f.followedWithinDays} дн.`, clear: () => setFilters({ followedWithinDays: 0 }) })
@@ -163,23 +183,26 @@ function TopBar({ onExport, canExport }: { onExport: () => void; canExport: bool
   )
 }
 
-const LAYOUTS: Array<[GalaxyLayout, string]> = [
-  ['galaxy', 'Галактика'],
-  ['cities', 'Города'],
-  ['age', 'Возраст'],
-  ['activity', 'Активность'],
+const GROUPINGS: Array<{ id: string; label: string; levels: BubbleDim[]; needs?: 'lastSeen' | 'relation' | 'occupation' | 'country' | 'city' }> = [
+  { id: 'gac', label: 'Пол → Возраст → Город', levels: ['gender', 'age', 'city'] },
+  { id: 'cga', label: 'Город → Пол → Возраст', levels: ['city', 'gender', 'age'], needs: 'city' },
+  { id: 'ag', label: 'Возраст → Пол', levels: ['age', 'gender'] },
+  { id: 'ad', label: 'Активность → Устройство', levels: ['activity', 'device'], needs: 'lastSeen' },
+  { id: 'rg', label: 'Семейное положение → Пол', levels: ['relation', 'gender'], needs: 'relation' },
+  { id: 'og', label: 'Работа и учёба → Пол', levels: ['occupation', 'gender'], needs: 'occupation' },
+  { id: 'kc', label: 'Страна → Город', levels: ['country', 'city'], needs: 'country' },
 ]
-const COLORS: Array<[GalaxyColor, string]> = [
+const COLORS: Array<[DotColor, string]> = [
   ['gender', 'Пол'],
   ['age', 'Возраст'],
   ['city', 'Город'],
   ['activity', 'Активность'],
 ]
-const HINT: Record<GalaxyLayout, string> = {
-  galaxy: 'Каждая звезда — человек. Рукав — пол, расстояние от центра — возраст, внешнее гало — возраст неизвестен.',
-  cities: 'Каждое скопление — город, его размер — сколько там людей. В центре — остальные города.',
-  age: 'Столбики — сколько людей каждого возраста, дорожки — пол. Справа — без возраста.',
-  activity: 'Ближе к центру — недавно были в сети. Рукав — устройство, гало — нет данных.',
+const DOT_HINT: Record<DotColor, string> = {
+  gender: 'точки сгруппированы по полу, внутри — по возрасту',
+  age: 'в центре пузыря — младше, у края — старше',
+  city: 'точки сгруппированы по городам',
+  activity: 'в центре — недавно были в сети',
 }
 
 function LegendView({ legend }: { legend: Legend }) {
@@ -230,7 +253,7 @@ function ModeSwitch<T extends string>({ value, options, onChange, label, nowrap 
   )
 }
 
-function HoverCard({ index }: { index: number }) {
+function PersonTip({ index }: { index: number }) {
   const f = useRow(index)
   if (!f) return <span className="text-muted">…</span>
   return (
@@ -241,107 +264,172 @@ function HoverCard({ index }: { index: number }) {
   )
 }
 
-function GalaxyView({ result, compact }: { result: FilterResult | null; compact?: boolean }) {
-  const { galaxy, selected, select, loading, filters, setFilters, starredIndices, galaxyLayout, galaxyColor, setGalaxyLayout, setGalaxyColor } = useAudience()
-  const [hovered, setHovered] = useState<number | null>(null)
-  const [menu, setMenu] = useState(false)
-  const av = result?.availability
-  const layouts = LAYOUTS.filter(([k]) => (k === 'activity' ? av?.lastSeen : k === 'cities' ? av?.city : true))
-  const colors = COLORS.filter(([k]) => (k === 'activity' ? av?.lastSeen : k === 'city' ? av?.city : true))
-  const activeLabels = useMemo(() => new Set((galaxy?.layout.labels ?? []).filter((l) => labelActive(l.action, filters)).map((l) => l.id)), [galaxy, filters])
-  const mask = result && galaxy && result.mask.length === galaxy.layout.n ? result.mask : null
+function Breadcrumbs({ compact }: { compact?: boolean }) {
+  const { filters, setFilters, bubbleLevels } = useAudience()
+  const crumbs: Array<{ label: string; clear: Partial<Filters> }> = []
+  for (const d of bubbleLevels) {
+    const c = dimCrumb(d, filters)
+    if (c) crumbs.push(c)
+  }
+  if (!crumbs.length) return null
+  const clearFrom = (k: number) => setFilters(Object.assign({}, ...crumbs.slice(k).map((c) => c.clear)))
+  return (
+    <nav
+      className={`no-scrollbar flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full border border-line bg-panel-solid/90 px-1.5 py-1 font-semibold shadow-lg backdrop-blur ${compact ? 'text-xs' : 'text-[13px]'}`}
+      aria-label="Путь по пузырям"
+    >
+      <button onClick={() => clearFrom(0)} className="shrink-0 rounded-full px-2 py-0.5 text-accent hover:bg-white/10">
+        Все
+      </button>
+      {crumbs.map((c, k) => (
+        <span key={k} className="flex shrink-0 items-center">
+          <ChevronRight className="h-3.5 w-3.5 text-faint" />
+          <button onClick={() => clearFrom(k + 1)} disabled={k === crumbs.length - 1} className={`rounded-full px-2 py-0.5 ${k === crumbs.length - 1 ? 'text-ink' : 'text-accent hover:bg-white/10'}`}>
+            {c.label}
+          </button>
+        </span>
+      ))}
+    </nav>
+  )
+}
 
-  const onLabel = (l: GalaxyLabel) => l.action && setFilters(labelPatch(l.action, filters))
+function BubblesView({ result, compact }: { result: FilterResult | null; compact?: boolean }) {
+  const { bubbles, selected, select, loading, filters, setFilters, starredIndices, bubbleLevels, dotColor, setBubbleLevels, setDotColor } = useAudience()
+  const [menu, setMenu] = useState(false)
+  const [reset, setReset] = useState(0)
+  const av = result?.availability
+  const groupings = GROUPINGS.filter((g) => !g.needs || av?.[g.needs])
+  const current = GROUPINGS.find((g) => g.levels.join() === bubbleLevels.join()) ?? GROUPINGS[0]
+  const colors = COLORS.filter(([k]) => (k === 'activity' ? av?.lastSeen : k === 'city' ? av?.city : true))
+  const viewKey = useMemo(() => {
+    const { sort: _sort, ...rest } = filters
+    return JSON.stringify(rest) + '|' + bubbleLevels.join() + '|' + reset
+  }, [filters, bubbleLevels, reset])
+  const onBubble = (n: BubbleNode) => n.action && setFilters(bubblePatch(n.action))
+
+  const groupSelect = (
+    <label className="relative flex items-center">
+      <span className="sr-only">Группировка</span>
+      <select
+        value={current.id}
+        onChange={(e) => {
+          const g = GROUPINGS.find((x) => x.id === e.target.value)
+          if (g) setBubbleLevels(g.levels)
+          setMenu(false)
+        }}
+        className="h-8 max-w-full appearance-none truncate rounded-full border border-line bg-white/[0.06] pr-7 pl-3 text-xs font-semibold text-ink outline-none"
+      >
+        {groupings.map((g) => (
+          <option key={g.id} value={g.id} className="bg-panel-solid">
+            {g.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-faint" />
+    </label>
+  )
 
   return (
-    <div className="relative h-full w-full overflow-hidden">
-      {galaxy && galaxy.layout.n > 0 ? (
+    <div className="relative h-full w-full overflow-hidden bg-[radial-gradient(ellipse_at_center,rgba(152,135,239,0.08),transparent_65%)]">
+      {bubbles ? (
         <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center text-sm text-muted">Загружаем 3D…</div>}>
-          <Galaxy
+          <Bubbles
             className="absolute inset-0"
-            positions={galaxy.layout.positions}
-            colors={galaxy.colors.colors}
-            labels={galaxy.layout.labels}
-            rings={galaxy.layout.rings}
-            activeLabels={activeLabels}
-            onLabel={onLabel}
-            mask={mask}
+            data={bubbles}
             selected={selected}
             starred={starredIndices}
+            onBubble={onBubble}
             onSelect={select}
-            onHover={setHovered}
-            hovered={hovered}
-            hoverContent={hovered !== null ? <HoverCard index={hovered} /> : null}
-            layout={galaxyLayout}
+            personTip={(i) => <PersonTip index={i} />}
+            viewKey={viewKey}
             compact={compact}
           />
         </Suspense>
       ) : (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div className="h-24 w-24 animate-pulse rounded-full bg-[radial-gradient(circle,rgba(255,150,200,0.35),transparent_70%)]" />
+          <div className="h-40 w-40 animate-pulse rounded-full border border-white/10 bg-[radial-gradient(circle,rgba(152,135,239,0.18),transparent_70%)]" />
         </div>
       )}
 
-      <div className="pointer-events-none absolute top-3 left-3 sm:top-4 sm:left-4">
-        {result && (
-          <div className="glass rounded-2xl px-3.5 py-2.5">
-            <div className="text-[11px] font-medium text-muted">{loading.done ? 'Подходят под фильтры' : 'Загружаем подписчиков…'}</div>
-            <div className="text-xl font-extrabold tabular-nums sm:text-2xl">
-              {formatNumber(result.count)}
-              <span className="text-sm font-semibold text-faint"> / {formatNumber(result.total)}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Переключатели режимов */}
       {compact ? (
-        <div className="absolute bottom-5 left-3">
-          <button onClick={() => setMenu(!menu)} className="flex h-8 items-center gap-1.5 rounded-full bg-black/55 px-3 text-xs font-semibold text-ink backdrop-blur" aria-expanded={menu}>
-            <Layers className="h-3.5 w-3.5" /> {LAYOUTS.find(([k]) => k === galaxyLayout)?.[1]} · {COLORS.find(([k]) => k === galaxyColor)?.[1].toLowerCase()}
+        <div className="pointer-events-none absolute top-3 right-32 left-3 flex flex-col items-start gap-1.5">
+          {result && (
+            <div className="glass rounded-full px-3 py-1 text-sm font-extrabold tabular-nums">
+              {formatNumber(result.count)}
+              <span className="text-xs font-semibold text-faint"> / {formatNumber(result.total)}</span>
+            </div>
+          )}
+          <div className="pointer-events-auto max-w-[calc(100vw-24px)]">
+            <Breadcrumbs compact />
+          </div>
+        </div>
+      ) : (
+        <div className="pointer-events-none absolute top-4 right-4 left-4 flex items-start gap-2">
+          {result && (
+            <div className="glass shrink-0 rounded-2xl px-3.5 py-2.5">
+              <div className="text-[11px] font-medium text-muted">{loading.done ? 'Подходят под фильтры' : 'Загружаем подписчиков…'}</div>
+              <div className="text-2xl font-extrabold tabular-nums">
+                {formatNumber(result.count)}
+                <span className="text-sm font-semibold text-faint"> / {formatNumber(result.total)}</span>
+              </div>
+            </div>
+          )}
+          <div className="pointer-events-auto min-w-0">
+            <Breadcrumbs />
+          </div>
+        </div>
+      )}
+
+      {compact ? (
+        <div className="absolute bottom-5 left-3 flex items-center gap-2">
+          <button onClick={() => setMenu(!menu)} className="flex h-8 items-center gap-1.5 rounded-full bg-black/55 px-3 text-xs font-semibold text-ink backdrop-blur" aria-expanded={menu} aria-label={`Группировка: ${current.label}`}>
+            <Layers className="h-3.5 w-3.5" /> Вид
             <ChevronDown className={`h-3.5 w-3.5 transition-transform ${menu ? 'rotate-180' : ''}`} />
           </button>
           {menu && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
               <div className="absolute bottom-10 left-0 z-20 w-[min(calc(100vw-24px),360px)] space-y-2 rounded-2xl border border-line bg-panel-solid/95 p-2.5 shadow-2xl backdrop-blur">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-11 shrink-0 text-[10px] font-bold tracking-wider text-faint uppercase">Пузыри</span>
+                  {groupSelect}
+                </div>
                 <ModeSwitch
                   nowrap
-                  label="Вид"
-                  value={galaxyLayout}
-                  options={layouts}
-                  onChange={(v) => {
-                    setGalaxyLayout(v)
-                    setMenu(false)
-                  }}
-                />
-                <ModeSwitch
-                  nowrap
-                  label="Цвет"
-                  value={galaxyColor}
+                  label="Точки"
+                  value={dotColor}
                   options={colors}
                   onChange={(v) => {
-                    setGalaxyColor(v)
+                    setDotColor(v)
                     setMenu(false)
                   }}
                 />
               </div>
             </>
           )}
+          <button onClick={() => setReset((x) => x + 1)} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-muted backdrop-blur" aria-label="Общий вид">
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
         </div>
       ) : (
         <>
-          <div className="glass absolute top-4 right-4 space-y-1.5 rounded-2xl p-2.5">
-            <ModeSwitch label="Вид" value={galaxyLayout} options={layouts} onChange={setGalaxyLayout} />
-            <ModeSwitch label="Цвет" value={galaxyColor} options={colors} onChange={setGalaxyColor} />
+          <div className="glass absolute right-4 bottom-4 space-y-1.5 rounded-2xl p-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="w-11 shrink-0 text-[10px] font-bold tracking-wider text-faint uppercase">Пузыри</span>
+              {groupSelect}
+              <button onClick={() => setReset((x) => x + 1)} className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-muted hover:text-ink" title="Общий вид" aria-label="Общий вид">
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <ModeSwitch label="Точки" value={dotColor} options={colors} onChange={setDotColor} />
           </div>
-          {galaxy && (
-            <div className="pointer-events-none absolute bottom-4 left-4 max-w-xs">
+          {bubbles && (
+            <div className="pointer-events-none absolute bottom-4 left-4 max-w-[260px]">
               <div className="glass rounded-2xl px-3.5 py-3 text-xs text-muted">
                 <div className="mb-2">
-                  <LegendView legend={galaxy.colors.legend} />
+                  <LegendView legend={bubbles.legend} />
                 </div>
-                {HINT[galaxyLayout]} Подписи можно нажимать — это фильтры. Тусклые точки не подходят под фильтры.
+                Размер пузыря — сколько людей. Точки — люди: {DOT_HINT[dotColor]}. Нажмите на пузырь, чтобы провалиться внутрь и отфильтровать. Колесо — приблизить, клик по точке — профиль.
               </div>
             </div>
           )}
@@ -380,7 +468,7 @@ function ResultsHeader({ result, onOpenFilters, isDesktop, tab, setTab, starredC
           <input
             value={filters.query}
             onChange={(e) => setFilters({ query: e.target.value })}
-            placeholder="Имя, ник, работа, слово из статуса…"
+            placeholder="Имя, ник, работа… «-слово» исключает"
             enterKeyHint="search"
             className="h-12 w-full rounded-2xl border border-line bg-white/[0.05] pr-10 pl-10 text-base text-ink outline-none placeholder:text-faint focus:border-accent"
             aria-label="Поиск по подписчикам"
@@ -535,6 +623,17 @@ export function AudienceScreen() {
     if (isDesktop) setFiltersOpen(false)
   }, [isDesktop, setFiltersOpen])
 
+  // «Похожие»: тот же пол, возраст ±3 года и тот же город — остальные фильтры сбрасываются.
+  const similar = (f: Follower) => {
+    const patch: Partial<Filters> = { ...DEFAULT_FILTERS, sort: filters.sort }
+    if (f.gender !== 'unknown') patch.genders = [f.gender]
+    if (f.age !== undefined) Object.assign(patch, { ageMin: Math.max(AGE_MIN, f.age - 3), ageMax: Math.min(AGE_MAX, f.age + 3), includeUnknownAge: false })
+    if (f.city) patch.cities = [f.city]
+    setFilters(patch)
+    select(null)
+    setTab('list')
+  }
+
   const doExport = async () => {
     if (!result || !account) return
     const indices = tab === 'starred' ? starredIndices : result.indices
@@ -587,7 +686,7 @@ export function AudienceScreen() {
             <FiltersPanel filters={filters} setFilters={setFilters} reset={resetFilters} result={result} />
           </aside>
           <main className="relative min-h-0">
-            <GalaxyView result={result} />
+            <BubblesView result={result} />
           </main>
           <section className="flex min-h-0 flex-col border-l border-line bg-bg/60">
             {header}
@@ -598,7 +697,7 @@ export function AudienceScreen() {
         <div className="flex min-h-0 flex-1 flex-col">
           {galaxyVisible ? (
             <div className="relative h-[36dvh] shrink-0">
-              <GalaxyView result={result} compact />
+              <BubblesView result={result} compact />
               <button
                 onClick={() => setGalaxyVisible(false)}
                 className="absolute top-3 right-3 flex h-8 items-center gap-1.5 rounded-full bg-black/50 px-3 text-xs font-semibold text-muted backdrop-blur"
@@ -619,7 +718,7 @@ export function AudienceScreen() {
         </div>
       )}
 
-      <FollowerSheet index={selected} account={account} starred={starred} onClose={() => select(null)} onStar={toggleStar} />
+      <FollowerSheet index={selected} account={account} starred={starred} onClose={() => select(null)} onStar={toggleStar} onSimilar={similar} />
     </div>
   )
 }

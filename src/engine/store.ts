@@ -102,15 +102,22 @@ export interface FilterResult {
 interface QueryToken {
   text: string
   nameIds?: Set<number>
+  /** «-слово» — исключить тех, у кого оно встречается. */
+  negative?: boolean
 }
 
 export function parseQuery(query: string): QueryToken[] {
-  const q = fold(query.replace(/^@/, ''))
-  if (!q) return []
-  return q.split(' ').map((text) => {
-    const ids = text.length >= 2 ? lookupName(text) : undefined
-    return { text, nameIds: ids ? new Set(ids) : undefined }
-  })
+  const out: QueryToken[] = []
+  for (const raw of query.trim().split(/\s+/)) {
+    if (!raw) continue
+    const negative = raw.length > 1 && raw.startsWith('-')
+    for (const text of fold(raw.replace(/^[-@]+/, '')).split(' ')) {
+      if (!text) continue
+      const ids = text.length >= 2 ? lookupName(text) : undefined
+      out.push({ text, nameIds: ids ? new Set(ids) : undefined, negative })
+    }
+  }
+  return out
 }
 
 /** Порядковый номер дня в году (без 29 февраля). */
@@ -401,6 +408,14 @@ export class AudienceStore {
     const occIds = new Set(f.occupations.map((c) => this.occupations.find(c)))
     const relations = new Set(f.relations)
     const devices = new Set(f.devices.map((d) => DEVICE_CODES.indexOf(d)))
+    const ex = f.exclude ?? { nameIds: [], cities: [], countries: [], relations: [], devices: [], occupations: [] }
+    const exNames = new Set(ex.nameIds)
+    const exCities = new Set(ex.cities.map((c) => this.cities.find(c)))
+    const exCountries = new Set(ex.countries.map((c) => this.countries.find(c)))
+    const exOcc = new Set(ex.occupations.map((c) => this.occupations.find(c)))
+    const exRelations = new Set(ex.relations)
+    const exDevices = new Set(ex.devices.map((d) => DEVICE_CODES.indexOf(d)))
+    const positives = tokens.filter((t) => !t.negative).length
     const ageActive = f.ageMin > AGE_MIN || f.ageMax < AGE_MAX || !f.includeUnknownAge
     const minFollowedAt = f.followedWithinDays > 0 ? nowSec - f.followedWithinDays * 86_400 : 0
     const minLastSeen = f.lastSeenWithinDays > 0 ? nowSec - f.lastSeenWithinDays * 86_400 : 0
@@ -409,7 +424,7 @@ export class AudienceStore {
       .filter((o): o is { m: Uint8Array; want: number } => !!o.m)
 
     const mask = new Uint8Array(n)
-    const scores = tokens.length ? new Float32Array(n) : null
+    const scores = positives ? new Float32Array(n) : null
     const matched: number[] = []
 
     // Фасеты: человек учитывается в фасете измерения d, если проходит все остальные измерения.
@@ -452,13 +467,21 @@ export class AudienceStore {
       if (minFollowedAt && this.followedAt[i] < minFollowedAt) continue
       let score = 1
       if (tokens.length) {
-        score = 0
+        score = positives ? 0 : 1
         const key = this.searchKey[i]
         const bioStart = key.indexOf(' | ')
         const nid = this.nameId[i]
         let ok = true
         for (const t of tokens) {
-          if (t.nameIds && nid >= 0 && t.nameIds.has(nid)) {
+          const byName = !!t.nameIds && nid >= 0 && t.nameIds.has(nid)
+          if (t.negative) {
+            if (byName || key.indexOf(t.text) !== -1) {
+              ok = false
+              break
+            }
+            continue
+          }
+          if (byName) {
             score += 4
             continue
           }
@@ -479,21 +502,21 @@ export class AudienceStore {
       const age = this.age[i]
       if (ageActive && (age === NO_AGE ? !f.includeUnknownAge : (f.ageMin > AGE_MIN && age < f.ageMin) || (f.ageMax < AGE_MAX && age > f.ageMax))) (fails++, (failed = A))
       const nid = this.nameId[i]
-      if (names.size && !(nid >= 0 && names.has(nid))) (fails++, (failed = N))
+      if ((names.size && !(nid >= 0 && names.has(nid))) || (nid >= 0 && exNames.has(nid))) (fails++, (failed = N))
       if (fails > 1) continue
       const city = this.city[i]
-      if (cityIds.size && !cityIds.has(city)) (fails++, (failed = C))
+      if ((cityIds.size && !cityIds.has(city)) || (city && exCities.has(city))) (fails++, (failed = C))
       const country = this.country[i]
-      if (countryIds.size && !countryIds.has(country)) (fails++, (failed = K))
+      if ((countryIds.size && !countryIds.has(country)) || (country && exCountries.has(country))) (fails++, (failed = K))
       const rel = this.relation[i]
-      if (relations.size && !relations.has(rel)) (fails++, (failed = R))
+      if ((relations.size && !relations.has(rel)) || (rel && exRelations.has(rel))) (fails++, (failed = R))
       const dev = this.device[i]
-      if (devices.size && !devices.has(dev)) (fails++, (failed = D))
+      if ((devices.size && !devices.has(dev)) || (dev && exDevices.has(dev))) (fails++, (failed = D))
       if (fails > 1) continue
       const seen = this.lastSeen[i]
       if (minLastSeen && seen < minLastSeen) (fails++, (failed = L))
       const occ = this.occ[i]
-      if (occIds.size && !occIds.has(occ)) (fails++, (failed = O))
+      if ((occIds.size && !occIds.has(occ)) || (occ && exOcc.has(occ))) (fails++, (failed = O))
       const bmd = this.bday[i]
       let bdayIn = -1
       if (bmd) bdayIn = (dayOfYear(bmd >> 5, bmd & 31) - todayDoy + 365) % 365

@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react'
-import { BadgeCheck, Copy, ExternalLink, Loader2, Lock, Star, X } from 'lucide-react'
+import { BadgeCheck, Copy, ExternalLink, Loader2, Lock, Star, Users, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { Account } from '../types'
+import type { Account, Follower } from '../types'
 import { Avatar } from './ui/Avatar'
 import { AGE_SOURCE_LABEL, GENDER_META, GENDER_SOURCE_LABEL } from '../lib/meta'
 import { formatCompact, plural } from '../lib/text'
@@ -14,6 +14,7 @@ interface Props {
   starred: Set<string>
   onClose: () => void
   onStar: (username: string) => void
+  onSimilar?: (f: Follower) => void
 }
 
 const dateFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -28,7 +29,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-export function FollowerSheet({ index, account, starred, onClose, onStar }: Props) {
+export function FollowerSheet({ index, account, starred, onClose, onStar, onSimilar }: Props) {
   const follower = useRow(index)
   const [copied, setCopied] = useState(false)
   useEffect(() => setCopied(false), [index])
@@ -145,6 +146,15 @@ export function FollowerSheet({ index, account, starred, onClose, onStar }: Prop
                   >
                     <Copy className="h-4 w-4" /> {copied ? 'Скопировано' : isVk ? 'Копировать ссылку' : 'Копировать ник'}
                   </button>
+                  {onSimilar && (
+                    <button
+                      onClick={() => onSimilar(follower)}
+                      className="col-span-2 flex h-12 items-center justify-center gap-2 rounded-xl border border-accent/50 bg-accent/10 text-sm font-semibold text-ink hover:bg-accent/20"
+                      title="Тот же пол, возраст ±3 года и тот же город"
+                    >
+                      <Users className="h-4 w-4" /> Показать похожих людей
+                    </button>
+                  )}
                   {account?.isDemo ? (
                     <div className="col-span-2 rounded-xl bg-white/[0.04] px-3 py-2.5 text-center text-xs text-faint">
                       Это вымышленный демо-профиль — ссылки нет, чтобы не вести на страницы реальных людей.

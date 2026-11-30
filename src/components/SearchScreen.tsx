@@ -1,33 +1,13 @@
-import { lazy, Suspense, useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { ArrowRight, AtSign, FileUp, Filter, Info, Loader2, Search, ShieldCheck, Sparkles, Users } from 'lucide-react'
 import { DEMO_ACCOUNTS, demoAccountFor } from '../data/mock'
 import { importFile } from '../data/importer'
 import { useAudience } from '../store/useAudience'
 import { fold, formatCompact } from '../lib/text'
-import type { Account, Gender, RawFollower } from '../types'
-import { AudienceStore } from '../engine/store'
-import { computeColors, computeLayout } from '../engine/layout'
+import type { Account } from '../types'
+import { BubblesBackdrop } from './ui/BubblesBackdrop'
 import { VkLogo, VkSearch } from './VkSearch'
 
-const Galaxy = lazy(() => import('./three/Galaxy').then((m) => ({ default: m.Galaxy })))
-
-/** Декоративная галактика на главном экране: несколько тысяч случайных «людей». */
-function useBackgroundGalaxy(n: number) {
-  return useMemo(() => {
-    let seed = 7
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
-    const raws: RawFollower[] = []
-    for (let i = 0; i < n; i++) {
-      const r = rnd()
-      const gender: Gender = r < 0.55 ? 'female' : r < 0.92 ? 'male' : 'unknown'
-      const age = rnd() < 0.8 ? Math.round(16 + Math.abs(rnd() + rnd() + rnd() - 1.2) * 18) : undefined
-      raws.push({ id: String(i), username: '', fullName: '', bio: '', isPrivate: false, isVerified: false, hasAvatar: false, gender, age })
-    }
-    const store = new AudienceStore()
-    store.append(raws)
-    return { positions: computeLayout(store, 'galaxy').positions, colors: computeColors(store, 'gender').colors }
-  }, [n])
-}
 
 function AccountRow({ a, onOpen, hint }: { a: Account; onOpen: () => void; hint?: string }) {
   return (
@@ -54,13 +34,14 @@ function AccountRow({ a, onOpen, hint }: { a: Account; onOpen: () => void; hint?
 export function SearchScreen() {
   const openAccount = useAudience((s) => s.openAccount)
   const openImported = useAudience((s) => s.openImported)
+  const notice = useAudience((s) => s.notice)
+  const setNotice = useAudience((s) => s.setNotice)
   const [tab, setTab] = useState<'vk' | 'demo'>('vk')
   const [q, setQ] = useState('')
   const [focused, setFocused] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importError, setImportError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const bg = useBackgroundGalaxy(5000)
 
   const clean = q.trim().replace(/^@/, '').toLowerCase()
   const matches = useMemo(() => {
@@ -89,9 +70,7 @@ export function SearchScreen() {
   return (
     <div className="relative min-h-dvh overflow-x-hidden">
       <div className="pointer-events-none fixed inset-0 opacity-70" aria-hidden>
-        <Suspense fallback={null}>
-          <Galaxy className="h-full w-full" positions={bg.positions} colors={bg.colors} interactive={false} autoRotateSpeed={0.25} />
-        </Suspense>
+        <BubblesBackdrop />
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(7,6,13,0.55)_55%,#07060d_100%)]" />
       </div>
 
@@ -108,6 +87,14 @@ export function SearchScreen() {
           </p>
         </div>
 
+        {notice && (
+          <div className="mb-3 flex items-start gap-3 rounded-2xl border border-line bg-panel-solid/90 px-4 py-3 text-sm text-ink">
+            <span className="flex-1">{notice}</span>
+            <button onClick={() => setNotice(null)} className="text-faint hover:text-ink" aria-label="Закрыть">
+              ×
+            </button>
+          </div>
+        )}
         <div className="glass mb-3 flex rounded-2xl p-1" role="tablist" aria-label="Источник">
           {(
             [

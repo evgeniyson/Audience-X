@@ -1,9 +1,11 @@
 import { create } from 'zustand'
-import { DEFAULT_FILTERS, type Account, type Filters, type GalaxyColor, type GalaxyLayout, type Overlap, type RawFollower } from '../types'
+import { DEFAULT_FILTERS, type Account, type BubbleDim, type DotColor, type Filters, type Overlap, type RawFollower } from '../types'
 import { call, onEngineEvent } from '../engine/client'
 import { clearRows } from '../engine/rows'
 import type { FilterResult } from '../engine/store'
-import type { GalaxyColorData, GalaxyLayoutData } from '../engine/layout'
+import type { BubbleData } from '../engine/bubbles'
+import { demoAccountFor } from '../data/mock'
+import { resolveVk } from '../data/vk'
 
 export type Screen = 'search' | 'audience'
 
@@ -37,10 +39,12 @@ interface AudienceState {
   starred: Set<string>
   starredIndices: Int32Array
   filtersOpen: boolean
-  galaxyLayout: GalaxyLayout
-  galaxyColor: GalaxyColor
-  galaxy: { layout: GalaxyLayoutData; colors: GalaxyColorData } | null
+  bubbleLevels: BubbleDim[]
+  dotColor: DotColor
+  bubbles: BubbleData | null
   overlapLoading: Record<string, OverlapState>
+  /** Сообщение на главном экране (например, ссылка не открылась). */
+  notice: string | null
 
   openAccount: (account: Account, opts?: { refresh?: boolean }) => void
   openImported: (account: Account, raw: RawFollower[]) => void
@@ -51,11 +55,12 @@ interface AudienceState {
   select: (index: number | null) => void
   toggleStar: (username: string) => void
   setFiltersOpen: (open: boolean) => void
-  setGalaxyLayout: (l: GalaxyLayout) => void
-  setGalaxyColor: (c: GalaxyColor) => void
+  setBubbleLevels: (levels: BubbleDim[]) => void
+  setDotColor: (c: DotColor) => void
   addOverlap: (target: Account) => Promise<void>
   removeOverlap: (sourceId: string) => void
   setOverlapMode: (sourceId: string, mode: Overlap['mode']) => void
+  setNotice: (notice: string | null) => void
 }
 
 const STAR_KEY = (account: string) => `audiencex:starred:${account}`
@@ -111,31 +116,22 @@ async function runFilter() {
     const result = await call('filter', { filters, now: Date.now() })
     if (my !== filterSeq || session !== useAudience.getState().session) return
     useAudience.setState({ result })
+    void runBubbles()
     void refreshStarred()
   } catch {
     /* следующая попытка придёт со следующим изменением */
   }
 }
 
-let galaxySeq = 0
-let galaxyTimer: ReturnType<typeof setTimeout> | undefined
-let lastGalaxyAt = 0
+let bubblesSeq = 0
 
-function scheduleGalaxy(urgent = false) {
-  const { loading } = useAudience.getState()
-  const wait = urgent ? 0 : loading.done ? 50 : Math.max(200, 1400 - (Date.now() - lastGalaxyAt))
-  clearTimeout(galaxyTimer)
-  galaxyTimer = setTimeout(runGalaxy, wait)
-}
-
-async function runGalaxy() {
-  const { galaxyLayout, galaxyColor, session } = useAudience.getState()
-  const my = ++galaxySeq
-  lastGalaxyAt = Date.now()
+async function runBubbles() {
+  const { bubbleLevels, dotColor, session } = useAudience.getState()
+  const my = ++bubblesSeq
   try {
-    const galaxy = await call('galaxy', { layout: galaxyLayout, color: galaxyColor, now: Date.now() })
-    if (my !== galaxySeq || session !== useAudience.getState().session) return
-    useAudience.setState({ galaxy })
+    const bubbles = await call('bubbles', { levels: bubbleLevels, color: dotColor, now: Date.now() })
+    if (my !== bubblesSeq || session !== useAudience.getState().session) return
+    useAudience.setState({ bubbles })
   } catch {
     /* ignore */
   }
@@ -158,8 +154,7 @@ onEngineEvent((e) => {
     useAudience.setState({
       loading: { ...s.loading, loaded: e.loaded, total: Math.max(e.total, e.loaded), done: e.done, error: e.error, fromCache: e.fromCache, cachedAt: e.cachedAt, stopped: e.stopped },
     })
-    scheduleFilter()
-    scheduleGalaxy(e.done)
+    scheduleFilter(e.done)
   } else if (e.t === 'overlap-progress') {
     useAudience.setState({ overlapLoading: { ...s.overlapLoading, [e.sourceId]: { loaded: e.loaded, total: e.total, done: e.done, error: e.error } } })
   }
@@ -176,7 +171,7 @@ function begin(account: Account, total: number, limit: number) {
     loading: { loaded: 0, total, done: false, limit },
     filters: { ...DEFAULT_FILTERS },
     result: null,
-    galaxy: null,
+    bubbles: null,
     selected: null,
     starred: loadStars(account.username),
     starredIndices: EMPTY,
@@ -194,10 +189,11 @@ export const useAudience = create<AudienceState>((set, get) => ({
   starred: new Set(),
   starredIndices: EMPTY,
   filtersOpen: false,
-  galaxyLayout: 'galaxy',
-  galaxyColor: 'gender',
-  galaxy: null,
+  bubbleLevels: ['gender', 'age', 'city'],
+  dotColor: 'gender',
+  bubbles: null,
   overlapLoading: {},
+  notice: null,
 
   openAccount(account, opts) {
     const limit = Math.min(account.loadLimit ?? 300_000, deviceLoadLimit())
@@ -254,14 +250,14 @@ export const useAudience = create<AudienceState>((set, get) => ({
     set({ filtersOpen: open })
   },
 
-  setGalaxyLayout(galaxyLayout) {
-    set({ galaxyLayout })
-    scheduleGalaxy(true)
+  setBubbleLevels(bubbleLevels) {
+    set({ bubbleLevels })
+    void runBubbles()
   },
 
-  setGalaxyColor(galaxyColor) {
-    set({ galaxyColor })
-    scheduleGalaxy(true)
+  setDotColor(dotColor) {
+    set({ dotColor })
+    void runBubbles()
   },
 
   async addOverlap(target) {
@@ -278,7 +274,44 @@ export const useAudience = create<AudienceState>((set, get) => ({
     get().setFilters({ overlaps: get().filters.overlaps.filter((o) => o.sourceId !== sourceId) })
   },
 
+  setNotice(notice) {
+    set({ notice })
+  },
+
   setOverlapMode(sourceId, mode) {
     get().setFilters({ overlaps: get().filters.overlaps.map((o) => (o.sourceId === sourceId ? { ...o, mode } : o)) })
   },
 }))
+
+/** Открыть сообщество и фильтры из ссылки «Поделиться». */
+export async function openShared({ key, filters }: { key: string; filters: Partial<Filters> }) {
+  const sep = key.indexOf(':')
+  const platform = key.slice(0, sep)
+  const id = key.slice(sep + 1)
+  let account: Account
+  try {
+    if (platform === 'demo') account = demoAccountFor(id)
+    else {
+      useAudience.setState({ notice: 'Открываем сообщество по ссылке…' })
+      const r = await resolveVk(id)
+      if (!r.available) throw new Error(r.reason ?? 'подписчики недоступны')
+      account = r.account
+    }
+  } catch (e) {
+    useAudience.setState({ notice: `Не удалось открыть ссылку: ${e instanceof Error ? e.message : String(e)}` })
+    return
+  }
+  const s = useAudience.getState()
+  s.setNotice(null)
+  s.openAccount(account)
+  const { overlaps = [], ...rest } = filters
+  s.setFilters(rest)
+  for (const o of overlaps) {
+    void s
+      .addOverlap({ ...account, sourceId: o.sourceId, fullName: o.title, followersCount: 0 })
+      .then(() => {
+        if (o.mode === 'out') useAudience.getState().setOverlapMode(o.sourceId, 'out')
+      })
+      .catch(() => undefined)
+  }
+}

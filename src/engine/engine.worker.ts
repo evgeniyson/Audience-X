@@ -3,7 +3,7 @@
  * Главный поток не держит массив подписчиков и не подвисает даже на сотнях тысяч людей.
  */
 import { AudienceStore } from './store'
-import { computeColors, computeLayout } from './layout'
+import { computeBubbles } from './bubbles'
 import * as cache from './cache'
 import { generateFollowers } from '../data/mock'
 import type { Account, RawFollower } from '../types'
@@ -16,6 +16,8 @@ const ctx = self as unknown as {
 }
 
 let store = new AudienceStore()
+/** Маска последнего фильтра — по ней строятся пузыри. */
+let lastMask: Uint8Array | null = null
 let session = 0
 let loader: AbortController | null = null
 const overlapLoads = new Map<string, Promise<number>>()
@@ -230,6 +232,7 @@ const handlers: Handlers = {
     loader = new AbortController()
     session++
     store = new AudienceStore()
+    lastMask = null
     store.profileBase = account.platform === 'vk' ? 'https://vk.com/' : ''
     overlapLoads.clear()
     const sess = session
@@ -247,7 +250,9 @@ const handlers: Handlers = {
     return { n: store.n }
   },
   filter({ filters, now }) {
-    return store.filter(filters, now)
+    const r = store.filter(filters, now)
+    lastMask = r.mask.slice()
+    return r
   },
   rows({ indices }) {
     return store.rows(indices)
@@ -258,8 +263,8 @@ const handlers: Handlers = {
   csv({ indices }) {
     return store.csv(indices)
   },
-  galaxy({ layout, color, now }) {
-    return { layout: computeLayout(store, layout, now), colors: computeColors(store, color, now) }
+  bubbles({ levels, color, now }) {
+    return computeBubbles(store, lastMask, levels, color, now)
   },
   async overlap({ sourceId, refresh }) {
     if (store.hasOverlap(sourceId) && !refresh) return { size: 1 }
@@ -295,10 +300,10 @@ function transferables(data: unknown): Transferable[] {
     const d = data as Record<string, unknown>
     if (d.indices instanceof Int32Array) out.push(d.indices.buffer)
     if (d.mask instanceof Uint8Array) out.push(d.mask.buffer)
-    const l = d.layout as { positions?: Float32Array } | undefined
-    const c = d.colors as { colors?: Float32Array } | undefined
-    if (l?.positions) out.push(l.positions.buffer)
-    if (c?.colors) out.push(c.colors.buffer)
+    for (const k of ['positions', 'sizes', 'colors', 'order']) {
+      const v = d[k]
+      if (v instanceof Float32Array || v instanceof Int32Array) out.push(v.buffer)
+    }
   }
   return out
 }

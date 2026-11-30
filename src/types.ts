@@ -98,6 +98,16 @@ export interface Overlap {
   mode: 'in' | 'out'
 }
 
+/** Исключения: «кроме Москвы», «кроме Android» и т. п. */
+export interface ExcludeFilters {
+  nameIds: number[]
+  cities: string[]
+  countries: string[]
+  relations: number[]
+  devices: DeviceGroup[]
+  occupations: string[]
+}
+
 export interface Filters {
   query: string
   genders: Gender[]
@@ -123,8 +133,11 @@ export interface Filters {
   /** Подписался за последние N дней; 0 — без ограничений. */
   followedWithinDays: number
   overlaps: Overlap[]
+  exclude: ExcludeFilters
   sort: SortKey
 }
+
+export const EMPTY_EXCLUDE: ExcludeFilters = { nameIds: [], cities: [], countries: [], relations: [], devices: [], occupations: [] }
 
 export const AGE_MIN = 14
 export const AGE_MAX = 70
@@ -148,8 +161,11 @@ export const DEFAULT_FILTERS: Filters = {
   withAvatarOnly: false,
   followedWithinDays: 0,
   overlaps: [],
+  exclude: EMPTY_EXCLUDE,
   sort: 'relevance',
 }
 
-export type GalaxyLayout = 'galaxy' | 'cities' | 'age' | 'activity'
-export type GalaxyColor = 'gender' | 'age' | 'city' | 'activity'
+/** По каким признакам раскладывать аудиторию на пузыри. */
+export type BubbleDim = 'gender' | 'age' | 'city' | 'device' | 'activity' | 'relation' | 'occupation' | 'country'
+/** Чем раскрашивать точки-людей внутри пузырей. */
+export type DotColor = 'gender' | 'age' | 'city' | 'activity'

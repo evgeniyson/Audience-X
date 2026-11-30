@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AudienceStore } from './store'
-import { computeColors, computeLayout } from './layout'
+import { computeBubbles, ROOT_R } from './bubbles'
 import { DEFAULT_FILTERS, type Filters, type RawFollower } from '../types'
 import { DEMO_ACCOUNTS, generateFollowers } from '../data/mock'
 
@@ -83,16 +83,50 @@ describe('AudienceStore', () => {
     expect(s.csv([0])).toContain('katya_s')
   })
 
-  it('раскладки и раскраски дают по точке на человека и подписи', () => {
+  it('исключения и минус-слова', () => {
     const s = store()
-    for (const mode of ['galaxy', 'cities', 'age', 'activity'] as const) {
-      const l = computeLayout(s, mode, NOW)
-      expect(l.positions.length).toBe(s.n * 3)
-      expect(l.positions.every(Number.isFinite)).toBe(true)
-      expect(l.labels.length).toBeGreaterThan(0)
+    const ex = { ...DEFAULT_FILTERS.exclude }
+    expect(ids(s, { exclude: { ...ex, cities: ['Москва'] } })).toEqual(['coffee.addict', 'dima_k', 'id555'])
+    expect(ids(s, { exclude: { ...ex, devices: ['android', 'desktop'] } })).toEqual(['coffee.addict', 'id555', 'katya_s'])
+    expect(ids(s, { query: 'катя', exclude: { ...ex, relations: [4] } })).toEqual(['katya_s'])
+    // «-катя» убирает и Катю, и Екатерину (по словарю имён)
+    expect(ids(s, { query: '-катя' })).toEqual(['coffee.addict', 'dima_k', 'id555'])
+    expect(ids(s, { query: 'смирнова -яндекс' })).toEqual([])
+    const r = run(s, { exclude: { ...ex, cities: ['Москва'] } })
+    // фасет города считается без своего фильтра — Москва видна со счётчиком
+    expect(r.facets.cities.find(([c]) => c === 'Москва')?.[1]).toBe(2)
+  })
+
+  it('пузыри: вложенность, размеры и люди внутри', () => {
+    const s = store()
+    const mask = run(s, {}).mask
+    const b = computeBubbles(s, mask, ['gender', 'city'], 'gender', NOW)
+    const root = b.nodes.find((x) => x.depth === 0)!
+    expect(root.count).toBe(5)
+    expect(root.r).toBeCloseTo(ROOT_R, 1)
+    const women = b.nodes.find((x) => x.depth === 1 && x.label === 'Женщины')!
+    expect(women.count).toBe(3)
+    expect(women.action).toEqual({ dim: 'gender', value: 'female' })
+    const msk = b.nodes.find((x) => x.parent === women.id && x.label === 'Москва')!
+    expect(msk.leaf).toBe(true)
+    expect(msk.len).toBe(2)
+    // каждый подходящий человек — внутри своего конечного пузыря
+    for (const leaf of b.nodes.filter((x) => x.leaf)) {
+      for (let k = leaf.start; k < leaf.start + leaf.len; k++) {
+        const i = b.order[k]
+        const dx = b.positions[i * 3] - leaf.x
+        const dy = b.positions[i * 3 + 1] - leaf.y
+        expect(Math.hypot(dx, dy)).toBeLessThanOrEqual(leaf.r)
+        expect(b.sizes[i]).toBeGreaterThan(0)
+      }
     }
-    expect(computeLayout(s, 'cities', NOW).labels.some((x) => x.text === 'Москва')).toBe(true)
-    for (const mode of ['gender', 'age', 'city', 'activity'] as const) expect(computeColors(s, mode, NOW).colors.length).toBe(s.n * 3)
+    // фильтр — пузыри перестраиваются, неподходящие скрыты
+    const only = run(s, { genders: ['male'] })
+    const b2 = computeBubbles(s, only.mask, ['gender', 'age'], 'age', NOW)
+    expect(b2.matched).toBe(1)
+    expect(b2.nodes.filter((x) => x.depth === 1).map((x) => x.label)).toEqual(['Мужчины'])
+    expect([...b2.sizes].filter((v) => v > 0)).toHaveLength(1)
+    for (const dim of ['device', 'activity', 'relation', 'occupation', 'country'] as const) expect(computeBubbles(s, mask, [dim], 'activity', NOW).nodes.length).toBeGreaterThan(1)
   })
 })
 
@@ -107,9 +141,15 @@ describe('производительность', () => {
     const r = s.filter({ ...DEFAULT_FILTERS, query: 'маша', genders: ['female'], lastSeenWithinDays: 30, sort: 'online' })
     const filterMs = performance.now() - t
     t = performance.now()
-    computeLayout(s, 'cities')
-    computeColors(s, 'age')
+    const b = computeBubbles(s, r.mask, ['gender', 'age', 'city'], 'age')
     const layoutMs = performance.now() - t
+    expect(b.matched).toBe(r.count)
+    t = performance.now()
+    const all = computeBubbles(s, null, ['gender', 'age', 'city'], 'gender')
+    const bubblesAllMs = performance.now() - t
+    expect(all.matched).toBe(200_000)
+    expect(bubblesAllMs).toBeLessThan(3000)
+    console.log({ bubblesAllMs: Math.round(bubblesAllMs), nodes: all.nodes.length })
     console.log({ n: s.n, appendMs: Math.round(appendMs), filterMs: Math.round(filterMs), layoutMs: Math.round(layoutMs), found: r.count })
     expect(s.n).toBe(200_000)
     expect(filterMs).toBeLessThan(1500)

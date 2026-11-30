@@ -52,6 +52,8 @@ export function activeFilterCount(f: Filters): number {
   if (f.withAvatarOnly) c++
   if (f.followedWithinDays) c++
   c += f.overlaps.length
+  const ex = f.exclude
+  if (ex) c += [ex.nameIds, ex.cities, ex.countries, ex.relations, ex.devices, ex.occupations].filter((a) => a.length).length
   return c
 }
 
