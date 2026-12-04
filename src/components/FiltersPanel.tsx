@@ -156,7 +156,7 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
       }}
       className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${checked ? 'bg-accent' : 'bg-white/15'}`}
     >
-      <span className={`absolute top-1 left-1 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-5' : ''}`} />
+      <span className={`absolute top-1 left-1 h-5 w-5 rounded-full shadow transition-transform ${checked ? 'translate-x-5 bg-bg' : 'bg-white'}`} />
     </button>
   )
 }
@@ -213,7 +213,7 @@ function AgeFilter({ filters, setFilters, result }: Props) {
   return (
     <Section title="Возраст" onClear={active ? () => setFilters({ ageMin: AGE_MIN, ageMax: AGE_MAX, includeUnknownAge: true }) : undefined}>
       <div className="mb-1 flex items-baseline justify-between">
-        <span className="text-2xl font-bold tabular-nums">{label}</span>
+        <span className="num text-[34px] leading-none text-ink">{label}</span>
         <span className="text-xs text-muted">{hoverAge !== null && hist ? `${hoverAge} лет: ${formatNumber(hist[hoverAge - AGE_MIN])}` : 'лет'}</span>
       </div>
       <div className="flex h-14 items-end gap-px" onMouseLeave={() => setHoverAge(null)} aria-hidden>

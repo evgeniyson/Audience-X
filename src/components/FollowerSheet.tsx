@@ -164,7 +164,7 @@ export function FollowerSheet({ index, account, starred, onClose, onStar, onSimi
                       href={follower.profileUrl ?? `https://instagram.com/${encodeURIComponent(follower.username)}`}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className={`col-span-2 flex h-12 items-center justify-center gap-2 rounded-xl text-sm font-bold text-white ${isVk ? 'bg-[#0077ff] hover:bg-[#0069e0]' : 'brand-gradient'}`}
+                      className={`col-span-2 flex h-12 items-center justify-center gap-2 rounded-full text-sm font-bold ${isVk ? 'bg-[#0077ff] text-white hover:bg-[#0069e0]' : 'btn-primary'}`}
                     >
                       <ExternalLink className="h-4 w-4" /> {isVk ? 'Открыть профиль ВКонтакте' : 'Открыть профиль в Instagram'}
                     </a>

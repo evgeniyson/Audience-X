@@ -71,7 +71,7 @@ export function SearchScreen() {
     <div className="relative min-h-dvh overflow-x-hidden">
       <div className="pointer-events-none fixed inset-0 opacity-70" aria-hidden>
         <BubblesBackdrop />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(7,6,13,0.55)_55%,#07060d_100%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_0%,rgba(11,12,13,0.6)_55%,#0b0c0d_100%)]" />
       </div>
 
       <div className="relative z-10 mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pt-[max(env(safe-area-inset-top),40px)] pb-10 sm:pt-20">
@@ -79,7 +79,7 @@ export function SearchScreen() {
           <div className="glass mx-auto mb-5 inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold text-muted">
             <Sparkles className="h-3.5 w-3.5 text-accent" /> ВКонтакте · импорт файлов · демо
           </div>
-          <h1 className="text-5xl font-extrabold tracking-tight sm:text-6xl">
+          <h1 className="font-display text-[60px] leading-none font-light tracking-tight sm:text-7xl">
             <span className="text-gradient">Audience X</span>
           </h1>
           <p className="mx-auto mt-4 max-w-md text-[15px] leading-relaxed text-muted sm:text-base">
@@ -119,7 +119,7 @@ export function SearchScreen() {
           <VkSearch />
         ) : (
         <div className="relative">
-          <div className={`glass flex h-14 items-center gap-2 rounded-2xl px-4 transition-shadow ${focused ? 'shadow-[0_0_0_2px_var(--color-accent),0_20px_60px_-20px_rgba(152,135,239,0.6)]' : ''}`}>
+          <div className={`glass flex h-14 items-center gap-2 rounded-2xl px-4 transition-shadow ${focused ? 'shadow-[0_0_0_1px_rgba(255,255,255,0.35),0_20px_60px_-20px_rgba(255,255,255,0.18)]' : ''}`}>
             <AtSign className="h-5 w-5 shrink-0 text-faint" />
             <input
               value={q}

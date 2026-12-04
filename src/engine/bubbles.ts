@@ -57,7 +57,7 @@ const NO_AGE = 255
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
 /** Категориальная палитра (тёмная тема): проверена на различимость. */
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']
-const MUTED = '#6b6880'
+const MUTED = '#5d5f65'
 const GENDER_LABEL: Record<Gender, string> = { female: 'Женщины', male: 'Мужчины', unknown: 'Пол не определён' }
 const ACTIVITY: Array<[string, number | undefined]> = [
   ['Сегодня', 1],
@@ -258,7 +258,7 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
       label: depth === 0 ? 'Все' : (g?.label ?? ''),
       count: node.value ?? 0,
       share: node.parent && node.parent.value ? (node.value ?? 0) / node.parent.value : 1,
-      color: '#9887ef',
+      color: '#6f7279',
       action: g?.action,
       leaf: !node.children,
       start: 0,
@@ -306,7 +306,7 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
     else {
       let top = b
       while (top.depth > 1 && top.parent) top = byId.get(top.parent)!
-      b.color = top.color === MUTED ? (ownColor.get(b.id) ?? '#9887ef') : top.color
+      b.color = top.color === MUTED ? (ownColor.get(b.id) ?? '#8d9097') : top.color
     }
   }
 

@@ -21,5 +21,7 @@ export const AGE_SOURCE_LABEL: Record<AgeSource, string> = {
   bio: 'указан в био',
 }
 
-/** Одноцветная метрика (топ имён/городов) — фиолетовый, чтобы не путать с цветами пола. */
-export const SINGLE_SERIES = '#9887ef'
+/** Одноцветная метрика (топ имён/городов) — светло-серый, чтобы не путать с цветами пола. */
+export const SINGLE_SERIES = '#c7c9ce'
+/** Выделение одного значения на графике (текущий период, пик). */
+export const HIGHLIGHT = '#f2913d'

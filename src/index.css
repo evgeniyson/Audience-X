@@ -2,18 +2,26 @@
 
 @theme {
   --font-sans: 'Manrope Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Тонкий геометрический шрифт для заголовков и крупных цифр (кириллица есть). */
+  --font-display: 'Jost Variable', 'Manrope Variable', ui-sans-serif, system-ui, sans-serif;
 
-  --color-bg: #07060d;
-  --color-surface: #0d0b16;
-  --color-panel: rgb(20 18 34 / 0.72);
-  --color-panel-solid: #14121f;
-  --color-line: rgb(255 255 255 / 0.08);
-  --color-line-strong: rgb(255 255 255 / 0.16);
-  --color-ink: #efeef6;
-  --color-muted: #9c9aae;
-  --color-faint: #6b6880;
-  --color-accent: #9887ef;
-  --color-accent-strong: #7b66ea;
+  /* Графитовая тема: нейтральные серые, платиновые акценты, оранжевый — только выделение на графиках. */
+  --color-bg: #0b0c0d;
+  --color-surface: #101113;
+  --color-panel: rgb(24 25 27 / 0.78);
+  --color-panel-solid: #161719;
+  --color-card: #151618;
+  --color-card-hi: #1c1d20;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.14);
+  --color-ink: #f1f1f2;
+  --color-muted: #9a9ca2;
+  --color-faint: #66686e;
+  --color-accent: #e8e9eb;
+  --color-accent-strong: #ffffff;
+  --color-hot: #f2913d;
+  --color-ok: #3ccf6e;
+  --color-bad: #f0473f;
 
   /* Категориальные цвета пола — проверены на различимость при дальтонизме (тёмная тема). */
   --color-female: #e24d8b;
@@ -41,6 +49,8 @@ body {
   overscroll-behavior: none;
 }
 
+/* Свои компоненты — в слое components, чтобы утилиты Tailwind могли их переопределять. */
+@layer components {
 .glass {
   background: var(--color-panel);
   backdrop-filter: blur(18px) saturate(140%);
@@ -48,15 +58,70 @@ body {
   border: 1px solid var(--color-line);
 }
 
-.brand-gradient {
-  background: linear-gradient(120deg, #f6a04d 0%, #e24d8b 45%, #9887ef 100%);
+/* Главная кнопка: светлая «платиновая» пилюля с тёмным текстом. */
+.btn-primary {
+  background: linear-gradient(180deg, #f4f4f5 0%, #d9dadd 100%);
+  color: #0b0c0d;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset, 0 10px 30px -12px rgb(0 0 0 / 0.8);
+}
+.btn-primary:active {
+  transform: translateY(1px);
+}
+
+/* Полоса загрузки. */
+.progress-fill {
+  background: linear-gradient(90deg, #8d8f95 0%, #f4f4f5 100%);
 }
 
 .text-gradient {
-  background: linear-gradient(120deg, #f6c27a 0%, #ef6aa4 45%, #b3a6ff 100%);
+  background: linear-gradient(180deg, #ffffff 20%, #8d8f95 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+/* Карточка дашборда: графит с едва заметным верхним бликом. */
+.card {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.035) 0%, rgb(255 255 255 / 0.012) 100%), var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 26px;
+}
+/* Выделенная карточка (первая в ряду, как на референсе). */
+.card-hi {
+  background: radial-gradient(120% 90% at 20% 0%, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / 0.04) 45%, transparent 70%), #1d1e21;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 26px;
+}
+/* Пилюля-переключатель. */
+.pill {
+  border: 1px solid var(--color-line);
+  background: rgb(255 255 255 / 0.03);
+  border-radius: 999px;
+}
+.pill[aria-pressed='true'],
+.pill[aria-selected='true'] {
+  background: rgb(255 255 255 / 0.11);
+  border-color: rgb(255 255 255 / 0.22);
+  color: var(--color-ink);
+}
+/* Подложка «карты»: точечная сетка под пузырями. */
+.map-grid {
+  background-color: #0e0f11;
+  background-image: radial-gradient(circle at 50% 45%, rgb(255 255 255 / 0.05), transparent 60%), radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1.2px);
+  background-size: 100% 100%, 18px 18px;
+}
+/* Штриховка столбцов, как «тики» на референсе. */
+.ticks {
+  background-image: repeating-linear-gradient(90deg, currentColor 0 1.5px, transparent 1.5px 5px);
+}
+.ticks-v {
+  background-image: repeating-linear-gradient(0deg, currentColor 0 1.5px, transparent 1.5px 4px);
+}
+.num {
+  font-family: var(--font-display);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
 }
 
 .scroll-thin {
@@ -102,7 +167,8 @@ body {
   margin-top: 2px;
   border-radius: 999px;
   background: #fff;
-  border: 3px solid var(--color-accent);
+  border: 3px solid #0b0c0d;
+  outline: 1px solid rgb(255 255 255 / 0.35);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.5);
   cursor: grab;
 }
@@ -112,7 +178,8 @@ body {
   height: 18px;
   border-radius: 999px;
   background: #fff;
-  border: 3px solid var(--color-accent);
+  border: 3px solid #0b0c0d;
+  outline: 1px solid rgb(255 255 255 / 0.35);
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.5);
   cursor: grab;
 }

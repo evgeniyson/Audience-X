@@ -24,6 +24,8 @@ interface Props {
   /** Меняется — камера плавно возвращается к общему виду. */
   viewKey?: string
   compact?: boolean
+  /** Кнопки «+ / −»: каждое новое n — шаг зума в factor раз. */
+  zoomCmd?: { n: number; factor: number }
 }
 
 const MORPH_SECONDS = 1.1
@@ -392,7 +394,7 @@ function Projector({ anchors }: { anchors: React.RefObject<Anchors> }) {
 
 // ───────────────────────── камера ─────────────────────────
 
-function ViewRig({ controls, viewKey }: { controls: React.RefObject<OrbitControlsImpl | null>; viewKey?: string }) {
+function ViewRig({ controls, viewKey, zoomCmd }: { controls: React.RefObject<OrbitControlsImpl | null>; viewKey?: string; zoomCmd?: { n: number; factor: number } }) {
   const { camera, size } = useThree()
   const goal = useRef<{ zoom: number; x: number; y: number } | null>(null)
   const fitZoom = () => Math.min(size.width, size.height) / (ROOT_R * 2 * 1.06)
@@ -400,6 +402,15 @@ function ViewRig({ controls, viewKey }: { controls: React.RefObject<OrbitControl
   useEffect(() => {
     goal.current = { zoom: fitZoom(), x: 0, y: 0 }
   }, [size.width, size.height, viewKey])
+
+  useEffect(() => {
+    const c = controls.current
+    if (!zoomCmd?.n || !c) return
+    const cam = camera as THREE.OrthographicCamera
+    const from = goal.current?.zoom ?? cam.zoom
+    const z = Math.min(fitZoom() * 80, Math.max(fitZoom() * 0.7, from * zoomCmd.factor))
+    goal.current = { zoom: z, x: goal.current?.x ?? c.target.x, y: goal.current?.y ?? c.target.y }
+  }, [zoomCmd?.n])
 
   useEffect(() => {
     const c = controls.current
@@ -470,7 +481,7 @@ function pickAt(data: BubbleData, x: number, y: number, zoom: number): Hover {
   return { node, person }
 }
 
-function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover, viewKey }: Props & { setHover: (h: Hover) => void; hover: Hover; anchors: React.RefObject<Anchors> }) {
+function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover, viewKey, zoomCmd }: Props & { setHover: (h: Hover) => void; hover: Hover; anchors: React.RefObject<Anchors> }) {
   const controls = useRef<OrbitControlsImpl | null>(null)
   const { camera } = useThree()
   const last = useRef<string>('')
@@ -512,7 +523,7 @@ function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover
         enableDamping
         dampingFactor={0.12}
       />
-      <ViewRig controls={controls} viewKey={viewKey} />
+      <ViewRig controls={controls} viewKey={viewKey} zoomCmd={zoomCmd} />
     </>
   )
 }
@@ -583,7 +594,7 @@ export function Bubbles(props: Props) {
 
         {hn && hp === null && hn.depth > 0 && (
           <Anchor id="__hover-node" x={hn.x} y={hn.y - hn.r * 0.2} anchors={anchors}>
-            <div className="rounded-xl border border-white/10 bg-[#14121f]/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">
+            <div className="rounded-xl border border-white/10 bg-panel-solid/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">
               <div className="font-semibold text-ink">{hn.label}</div>
               <div className="text-muted tabular-nums">
                 {formatNumber(hn.count)} чел. · {Math.round(hn.share * 100)}% {hn.depth > 1 ? 'от группы' : 'аудитории'}
@@ -594,7 +605,7 @@ export function Bubbles(props: Props) {
         )}
         {personPos && personTip && hp !== null && (
           <Anchor id="__hover-person" x={personPos[0]} y={personPos[1]} anchors={anchors}>
-            <div className="-translate-y-8 rounded-xl border border-white/10 bg-[#14121f]/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">{personTip(hp)}</div>
+            <div className="-translate-y-8 rounded-xl border border-white/10 bg-panel-solid/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">{personTip(hp)}</div>
           </Anchor>
         )}
         {selectedPos && (

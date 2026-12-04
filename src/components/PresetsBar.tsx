@@ -12,7 +12,7 @@ interface Props {
   account?: Account
 }
 
-interface Scenario {
+export interface Scenario {
   id: string
   label: string
   patch: Partial<Filters>
@@ -20,7 +20,7 @@ interface Scenario {
 }
 
 /** Готовые сценарии в одно касание. */
-const SCENARIOS: Scenario[] = [
+export const SCENARIOS: Scenario[] = [
   { id: 'bday', label: '🎂 ДР на этой неделе', patch: { birthdayWithinDays: 7 }, needs: 'birthday' },
   { id: 'online', label: '🟢 В сети сегодня', patch: { lastSeenWithinDays: 1 }, needs: 'lastSeen' },
   { id: 'active', label: '⚡ Активные за неделю', patch: { lastSeenWithinDays: 7 }, needs: 'lastSeen' },
@@ -35,6 +35,14 @@ interface Saved {
 }
 
 const key = (a?: Account) => (a ? `audiencex:presets:${a.platform}:${a.username}` : '')
+
+/** Патч фильтров при нажатии на сценарий: повторное нажатие выключает его. */
+export function scenarioPatch(filters: Filters, s: Scenario): Partial<Filters> {
+  if (!matches(filters, s.patch)) return s.patch
+  const reset: Record<string, unknown> = {}
+  for (const k of Object.keys(s.patch)) reset[k] = DEFAULT_FILTERS[k as keyof Filters]
+  return reset as Partial<Filters>
+}
 
 function loadSaved(a?: Account): Saved[] {
   try {
@@ -52,7 +60,7 @@ function storeSaved(a: Account | undefined, list: Saved[]) {
   }
 }
 
-function matches(f: Filters, patch: Partial<Filters>): boolean {
+export function matches(f: Filters, patch: Partial<Filters>): boolean {
   return Object.entries(patch).every(([k, v]) => JSON.stringify(f[k as keyof Filters]) === JSON.stringify(v))
 }
 
@@ -73,13 +81,7 @@ export function PresetsBar({ filters, setFilters, result, account }: Props) {
   const hasFilters = activeFilterCount(filters) > 0
   const url = account ? shareUrl(account, filters) : null
 
-  const toggleScenario = (s: Scenario) => {
-    if (matches(filters, s.patch)) {
-      const reset: Record<string, unknown> = {}
-      for (const k of Object.keys(s.patch)) reset[k] = DEFAULT_FILTERS[k as keyof Filters]
-      setFilters(reset as Partial<Filters>)
-    } else setFilters(s.patch)
-  }
+  const toggleScenario = (s: Scenario) => setFilters(scenarioPatch(filters, s))
 
   const save = () => {
     const n = name.trim() || `Подборка ${saved.length + 1}`
@@ -154,7 +156,7 @@ export function PresetsBar({ filters, setFilters, result, account }: Props) {
                 maxLength={40}
                 className="h-10 min-w-0 flex-1 rounded-xl border border-line bg-white/[0.04] px-3 text-sm text-ink outline-none placeholder:text-faint focus:border-accent"
               />
-              <button type="submit" className="h-10 rounded-xl bg-accent px-3 text-sm font-bold text-white">
+              <button type="submit" className="h-10 rounded-xl bg-accent px-3 text-sm font-bold text-bg">
                 Сохранить
               </button>
               <button type="button" onClick={() => setNaming(false)} className="h-10 rounded-xl border border-line px-2.5 text-muted" aria-label="Отмена">
