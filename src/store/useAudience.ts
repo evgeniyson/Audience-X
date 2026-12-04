@@ -190,7 +190,7 @@ export const useAudience = create<AudienceState>((set, get) => ({
   starredIndices: EMPTY,
   filtersOpen: false,
   bubbleLevels: ['gender', 'age', 'city'],
-  dotColor: 'gender',
+  dotColor: 'mono',
   bubbles: null,
   overlapLoading: {},
   notice: null,

@@ -106,9 +106,9 @@ body {
 }
 /* Подложка «карты»: точечная сетка под пузырями. */
 .map-grid {
-  background-color: #0e0f11;
-  background-image: radial-gradient(circle at 50% 45%, rgb(255 255 255 / 0.05), transparent 60%), radial-gradient(rgb(255 255 255 / 0.07) 1px, transparent 1.2px);
-  background-size: 100% 100%, 18px 18px;
+  /* почти чёрный «ночной» фон под точечный рельеф: лёгкое свечение над горизонтом, без сетки */
+  background-color: #060607;
+  background-image: radial-gradient(120% 70% at 50% 62%, rgb(255 255 255 / 0.045), transparent 65%);
 }
 /* Штриховка столбцов, как «тики» на референсе. */
 .ticks {

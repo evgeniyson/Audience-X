@@ -75,7 +75,14 @@ export function computeColors(s: AudienceStore, mode: DotColor, nowMs = Date.now
   const unknown = hexToLinear(UNKNOWN)
   let legend: Legend
 
-  if (mode === 'age') {
+  if (mode === 'mono') {
+    // Монохром: яркость точки задаёт освещённость склона (её домножают при раскладке).
+    for (let i = 0; i < s.n; i++) {
+      const v = 0.82 + noise(i, 9) * 0.18
+      put(i, [v, v, v * 1.02])
+    }
+    legend = { kind: 'categorical', items: [{ label: 'Точка — один подписчик', color: '#e8e9eb' }] }
+  } else if (mode === 'age') {
     const from = hexToLinear(AGE_FROM)
     const to = hexToLinear(AGE_TO)
     for (let i = 0; i < s.n; i++) {

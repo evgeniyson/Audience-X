@@ -354,11 +354,12 @@ function MapPreview({ result, onOpen }: { result: FilterResult; onOpen: () => vo
     return null
   }, [bubbles])
   return (
-    <section className="card relative h-[470px] overflow-hidden">
+    <section className="card relative h-[480px] overflow-hidden">
       <div className="map-grid absolute inset-0" />
       {bubbles && (
         <Suspense fallback={null}>
-          <Bubbles className="absolute inset-x-0 top-[104px] bottom-2" data={bubbles} interactive={false} compact viewKey={viewKey} />
+          {/* рельеф пологий и широкий — ставим его между заголовком и нижней карточкой, чтобы она не закрывала горы */}
+          <Bubbles className="absolute inset-x-0 top-[100px] bottom-[124px]" data={bubbles} interactive={false} compact viewKey={viewKey} />
         </Suspense>
       )}
       <button className="absolute inset-0" onClick={onOpen} aria-label="Открыть карту аудитории на весь экран" />

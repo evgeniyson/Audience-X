@@ -3,13 +3,14 @@ import { OrbitControls } from '@react-three/drei'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib'
-import { ROOT_R, type BubbleData, type BubbleNode } from '../../engine/bubbles'
+import { ROOT_R, TILT, TILT_COS, TILT_SIN, type BubbleData, type BubbleNode } from '../../engine/bubbles'
 import { formatNumber } from '../../lib/text'
 
 /**
- * «Пузыри сегментов» на Three.js.
- * Вложенные «стеклянные» пузыри (площадь = число людей) и сами люди внутри — светящиеся точки-«подсолнухи».
- * Нажатие на пузырь — фильтр (пузырь разрастается на весь экран), колесо/щипок — зум, клик по точке — профиль.
+ * «Пузыри сегментов» на Three.js — точечный рельеф.
+ * Земля наклонена к зрителю: вложенные группы — тонкие контуры-эллипсы (площадь = число людей),
+ * в каждой конечной группе — «гора» из точек-людей, высота вершины = размер группы.
+ * Нажатие на группу — фильтр (она разрастается на весь экран), колесо/щипок — зум, клик по точке — профиль.
  */
 
 interface Props {
@@ -35,10 +36,10 @@ const MAX_BUBBLES = 2048
 
 const bubbleVertex = /* glsl */ `
   attribute vec3 iColor;
-  attribute vec2 iInfo; // x — глубина, y — подсветка
+  attribute vec3 iInfo; // x — глубина, y — подсветка, z — основание горы
   varying vec2 vUv;
   varying vec3 vColor;
-  varying vec2 vInfo;
+  varying vec3 vInfo;
   void main() {
     vUv = uv;
     vColor = iColor;
@@ -50,25 +51,26 @@ const bubbleVertex = /* glsl */ `
 const bubbleFragment = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vColor;
-  varying vec2 vInfo;
+  varying vec3 vInfo;
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float d = length(p);
-    if (d > 1.0) discard;
-    float aa = fwidth(d) * 1.5;
-    // «стеклянный» шар: псевдо-объём, ободок и блик
-    float z = sqrt(max(0.0, 1.0 - d * d));
-    vec3 n = normalize(vec3(p, z));
-    vec3 L = normalize(vec3(-0.45, 0.55, 0.75));
-    float diff = clamp(dot(n, L), 0.0, 1.0);
-    float spec = pow(clamp(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0, 1.0), 28.0);
-    float rim = smoothstep(0.80, 1.0, d) * (1.0 - smoothstep(1.0 - aa, 1.0, d));
-    float edge = 1.0 - smoothstep(1.0 - aa * 2.0, 1.0, d);
+    float w = fwidth(d);
+    if (d > 1.0 + w) discard;
     float depth = vInfo.x;
     float hover = vInfo.y;
-    float fill = (0.035 + 0.02 * depth) * (0.55 + 0.45 * diff);
-    vec3 col = vColor * (0.9 + 0.6 * rim) + vec3(1.0) * spec * 0.4;
-    float alpha = (fill + rim * (0.55 + 0.25 * hover) + spec * 0.14 + hover * 0.06) * edge;
+    // тонкий контур на земле (~1 px) и едва заметная заливка; у общего круга — пунктир-«шкала»
+    float line = 1.0 - smoothstep(w * (0.5 + hover), w * (1.5 + hover), abs(d - 1.0 + w * 1.5));
+    if (depth < 0.5) {
+      float a = atan(p.y, p.x) / 6.2831853 * 180.0;
+      line *= 0.35 + 0.65 * step(0.45, fract(a));
+    }
+    float inside = 1.0 - smoothstep(1.0 - w, 1.0, d);
+    float fill = inside * (0.012 + hover * 0.045);
+    vec3 col = mix(vec3(0.9), vColor, 0.3);
+    // основание горы рисуем только под курсором: саму группу и так видно по точкам
+    float base = depth < 0.5 ? 0.34 : depth < 1.5 ? 0.2 : 0.12;
+    float alpha = (line * (base * (1.0 - vInfo.z) + hover * 0.5) + fill);
     gl_FragColor = vec4(col, alpha);
   }
 `
@@ -80,37 +82,36 @@ const dotVertex = /* glsl */ `
   attribute vec3 aColor;
   attribute vec3 aColorFrom;
   attribute float aSeed;
-  uniform float uTime;
   uniform float uMorph;
   uniform float uZoom;
   uniform float uPixelRatio;
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vPx;
   float ease(float t) { return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0; }
   void main() {
     float m = ease(clamp(uMorph * 1.5 - aSeed * 0.5, 0.0, 1.0));
     vec3 p = mix(aFrom, position, m);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
     float size = mix(aSizeFrom, aSize, m);
-    float px = size * uZoom * uPixelRatio;
-    gl_PointSize = size > 0.0001 ? max(px, 1.4 * uPixelRatio) : 0.0;
+    // мелкие чёткие точки-«стиппл»: 1,5 px издалека, растут при приближении, чтобы по ним можно было попасть
+    vPx = size > 0.0001 ? clamp(size * uZoom * 0.5, 1.3, 9.0) * uPixelRatio : 0.0;
+    gl_PointSize = vPx;
     vColor = mix(aColorFrom, aColor, m);
-    float twinkle = 0.88 + 0.12 * sin(uTime * (0.7 + aSeed * 1.8) + aSeed * 30.0);
-    vAlpha = twinkle * clamp(size * 40.0, 0.0, 1.0);
+    vAlpha = clamp(size * 40.0, 0.0, 1.0);
   }
 `
 
 const dotFragment = /* glsl */ `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vPx;
   void main() {
-    vec2 c = gl_PointCoord - 0.5;
-    float d = length(c);
-    if (d > 0.5) discard;
-    float core = 1.0 - smoothstep(0.0, 0.5, d);
-    float glow = pow(core, 1.6);
-    vec3 col = vColor * (0.7 + 0.8 * glow) + vec3(1.0) * pow(core, 8.0) * 0.4;
-    gl_FragColor = vec4(col, glow * vAlpha);
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    // совсем мелкие точки (1–2 пикселя) рисуем целиком, без сглаживания — иначе они гаснут
+    float edge = vPx < 2.5 ? 1.0 : 1.0 - smoothstep(1.0 - 2.0 / vPx, 1.0, d);
+    if (edge <= 0.0) discard;
+    gl_FragColor = vec4(vColor, edge * vAlpha);
   }
 `
 
@@ -137,6 +138,7 @@ interface Disp {
   ty: number
   tr: number
   depth: number
+  leaf: boolean
   color: THREE.Color
   alive: boolean
 }
@@ -148,7 +150,7 @@ function BubbleLayer({ data, hoverId }: { data: BubbleData; hoverId: string | nu
   const geom = useMemo(() => {
     const g = new THREE.PlaneGeometry(2, 2)
     g.setAttribute('iColor', new THREE.InstancedBufferAttribute(new Float32Array(MAX_BUBBLES * 3), 3))
-    g.setAttribute('iInfo', new THREE.InstancedBufferAttribute(new Float32Array(MAX_BUBBLES * 2), 2))
+    g.setAttribute('iInfo', new THREE.InstancedBufferAttribute(new Float32Array(MAX_BUBBLES * 3), 3))
     return g
   }, [])
   const material = useMemo(
@@ -182,12 +184,13 @@ function BubbleLayer({ data, hoverId }: { data: BubbleData; hoverId: string | nu
         d.ty = n.y
         d.tr = n.r
         d.depth = n.depth
+        d.leaf = n.h > 0
         d.color.set(n.color)
         d.alive = true
       } else {
         // Узлы идут сверху вниз, поэтому родитель уже в map: новый пузырь вырастает из его текущего центра.
         const pd = n.parent ? map.get(n.parent) : undefined
-        map.set(n.id, { id: n.id, x: pd ? pd.x : n.x, y: pd ? pd.y : n.y, r: 0, tx: n.x, ty: n.y, tr: n.r, depth: n.depth, color: new THREE.Color(n.color), alive: true })
+        map.set(n.id, { id: n.id, x: pd ? pd.x : n.x, y: pd ? pd.y : n.y, r: 0, tx: n.x, ty: n.y, tr: n.r, depth: n.depth, leaf: n.h > 0, color: new THREE.Color(n.color), alive: true })
       }
     }
     for (const d of map.values())
@@ -215,10 +218,10 @@ function BubbleLayer({ data, hoverId }: { data: BubbleData; hoverId: string | nu
         continue
       }
       if (count >= MAX_BUBBLES) break
-      m4.makeScale(d.r, d.r, 1).setPosition(d.x, d.y, d.depth * 0.001)
+      m4.makeScale(d.r, d.r, 1).setPosition(d.x, d.y, -0.01 + d.depth * 0.001)
       im.setMatrixAt(count, m4)
       colors.setXYZ(count, d.color.r, d.color.g, d.color.b)
-      info.setXY(count, d.depth, d.id === hoverId ? 1 : 0)
+      info.setXYZ(count, d.depth, d.id === hoverId ? 1 : 0, d.leaf ? 1 : 0)
       count++
     }
     if (count !== list.current.length) list.current = list.current.filter((d) => disp.current.has(d.id))
@@ -237,13 +240,12 @@ function DotLayer({ data }: { data: BubbleData }) {
   const geom = useMemo(() => new THREE.BufferGeometry(), [])
   const { gl, camera } = useThree()
   const morph = useRef(1)
-  const clock = useRef(0)
   const material = useMemo(
     () =>
       new THREE.ShaderMaterial({
         vertexShader: dotVertex,
         fragmentShader: dotFragment,
-        uniforms: { uTime: { value: 0 }, uMorph: { value: 1 }, uZoom: { value: 1 }, uPixelRatio: { value: 1 } },
+        uniforms: { uMorph: { value: 1 }, uZoom: { value: 1 }, uPixelRatio: { value: 1 } },
         transparent: true,
         depthWrite: false,
         depthTest: false,
@@ -287,6 +289,7 @@ function DotLayer({ data }: { data: BubbleData }) {
         // новые люди появляются на своём месте, вырастая из нуля
         from[i * 3] = data.positions[i * 3]
         from[i * 3 + 1] = data.positions[i * 3 + 1]
+        from[i * 3 + 2] = data.positions[i * 3 + 2]
         colorFrom[i * 3] = data.colors[i * 3]
         colorFrom[i * 3 + 1] = data.colors[i * 3 + 1]
         colorFrom[i * 3 + 2] = data.colors[i * 3 + 2]
@@ -304,10 +307,8 @@ function DotLayer({ data }: { data: BubbleData }) {
   }, [data, geom])
 
   useFrame((_, dt) => {
-    clock.current += dt
     if (morph.current < 1) morph.current = Math.min(1, morph.current + dt / MORPH_SECONDS)
     const u = material.uniforms
-    u.uTime.value = clock.current
     u.uMorph.value = morph.current
     u.uZoom.value = (camera as THREE.OrthographicCamera).zoom
     u.uPixelRatio.value = Math.min(gl.getPixelRatio(), 2)
@@ -319,7 +320,7 @@ function DotLayer({ data }: { data: BubbleData }) {
 function StarredLayer({ data, starred }: { data: BubbleData; starred: Int32Array }) {
   const geom = useMemo(() => {
     const arr: number[] = []
-    for (const i of starred) if (i < data.n && data.sizes[i] > 0) arr.push(data.positions[i * 3], data.positions[i * 3 + 1], 0.01)
+    for (const i of starred) if (i < data.n && data.sizes[i] > 0) arr.push(data.positions[i * 3], data.positions[i * 3 + 1], data.positions[i * 3 + 2] + 0.01)
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3))
     return g
@@ -349,17 +350,23 @@ function StarredLayer({ data, starred }: { data: BubbleData; starred: Int32Array
 
 // ───────────────────────── HTML-слой: подписи и подсказки ─────────────────────────
 
-type Anchors = Map<string, { el: HTMLElement; x: number; y: number; r: number; minPx: number; pr: number; minParentPx: number }>
+/** Куда ставить элемент относительно точки: по центру, над ней (подпись вершины) или под ней. */
+type Place = 'center' | 'above' | 'below'
+const PLACE: Record<Place, string> = { center: 'translate(-50%, -50%)', above: 'translate(-50%, -100%)', below: 'translate(-50%, 0)' }
+type Anchors = Map<string, { el: HTMLElement; x: number; y: number; z: number; place: Place; r: number; minPx: number; pr: number; minParentPx: number }>
 
-function Anchor({ id, x, y, r = 0, minPx = 0, pr = 0, minParentPx = 0, anchors, children, interactive }: { id: string; x: number; y: number; r?: number; minPx?: number; pr?: number; minParentPx?: number; anchors: React.RefObject<Anchors>; children: React.ReactNode; interactive?: boolean }) {
+/** Точка земли (x, y) на высоте z → мировые координаты наклонённой сцены. */
+const screenY = (y: number, z: number) => y * TILT_COS + z * TILT_SIN
+
+function Anchor({ id, x, y, z = 0, place = 'center', r = 0, minPx = 0, pr = 0, minParentPx = 0, anchors, children, interactive }: { id: string; x: number; y: number; z?: number; place?: Place; r?: number; minPx?: number; pr?: number; minParentPx?: number; anchors: React.RefObject<Anchors>; children: React.ReactNode; interactive?: boolean }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const map = anchors.current
-    if (ref.current) map.set(id, { el: ref.current, x, y, r, minPx, pr, minParentPx })
+    if (ref.current) map.set(id, { el: ref.current, x, y, z, place, r, minPx, pr, minParentPx })
     return () => {
       map.delete(id)
     }
-  }, [id, x, y, r, minPx, pr, minParentPx, anchors])
+  }, [id, x, y, z, place, r, minPx, pr, minParentPx, anchors])
   return (
     <div ref={ref} className="absolute top-0 left-0 will-change-transform" style={{ visibility: 'hidden', pointerEvents: interactive ? 'auto' : 'none' }}>
       {children}
@@ -378,14 +385,14 @@ function Projector({ anchors }: { anchors: React.RefObject<Anchors> }) {
         a.el.style.visibility = 'hidden'
         continue
       }
-      v.set(a.x, a.y, 0).project(camera)
+      v.set(a.x, screenY(a.y, a.z), 0).project(camera)
       const x = (v.x * 0.5 + 0.5) * size.width
       const y = (-v.y * 0.5 + 0.5) * size.height
       if (x < -200 || y < -200 || x > size.width + 200 || y > size.height + 200) {
         a.el.style.visibility = 'hidden'
         continue
       }
-      a.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`
+      a.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) ${PLACE[a.place]}`
       a.el.style.visibility = 'visible'
     }
   })
@@ -394,14 +401,15 @@ function Projector({ anchors }: { anchors: React.RefObject<Anchors> }) {
 
 // ───────────────────────── камера ─────────────────────────
 
-function ViewRig({ controls, viewKey, zoomCmd }: { controls: React.RefObject<OrbitControlsImpl | null>; viewKey?: string; zoomCmd?: { n: number; factor: number } }) {
+function ViewRig({ controls, viewKey, zoomCmd, fit }: { controls: React.RefObject<OrbitControlsImpl | null>; viewKey?: string; zoomCmd?: { n: number; factor: number }; fit: Fit }) {
   const { camera, size } = useThree()
   const goal = useRef<{ zoom: number; x: number; y: number } | null>(null)
-  const fitZoom = () => Math.min(size.width, size.height) / (ROOT_R * 2 * 1.06)
+  // Вписываем весь рельеф: ширина — общий круг, высота — его эллипс плюс самые высокие вершины (и место под подписи).
+  const fitZoom = () => Math.min(size.width / (ROOT_R * 2 * 1.06), Math.max(40, size.height - 36) / (fit.h * 1.04))
 
   useEffect(() => {
-    goal.current = { zoom: fitZoom(), x: 0, y: 0 }
-  }, [size.width, size.height, viewKey])
+    goal.current = { zoom: fitZoom(), x: 0, y: fit.cy + 8 / fitZoom() }
+  }, [size.width, size.height, viewKey, fit.cy, fit.h])
 
   useEffect(() => {
     const c = controls.current
@@ -451,37 +459,51 @@ interface Hover {
   person: number | null
 }
 
-function pickAt(data: BubbleData, x: number, y: number, zoom: number): Hover {
+/** Экранная (мировая) точка → группа под курсором и человек. Учитывает наклон земли и силуэты гор. */
+function pickAt(data: BubbleData, wx: number, wy: number, zoom: number): Hover {
+  const gy = wy / TILT_COS
   let node: BubbleNode | null = null
   for (const n of data.nodes) {
-    const dx = x - n.x
-    const dy = y - n.y
-    if (dx * dx + dy * dy <= n.r * n.r && (!node || n.depth > node.depth)) node = n
+    const dx = wx - n.x
+    const dy = gy - n.y
+    let hit = dx * dx + dy * dy <= n.r * n.r
+    if (!hit && n.h > 0) {
+      // над эллипсом основания — силуэт горы (грубо: треугольник до вершины)
+      const up = wy - n.y * TILT_COS
+      const top = n.h * TILT_SIN
+      if (up > 0 && up < top) hit = Math.abs(dx) <= n.r * 0.8 * (1 - up / top)
+    }
+    // глубже — точнее; на одной глубине выигрывает гора ближе к зрителю (она закрывает задние)
+    if (hit && (!node || n.depth > node.depth || (n.depth === node.depth && n.y < node.y))) node = n
   }
   let person: number | null = null
   if (node && node.leaf && node.len) {
-    const i0 = data.order[node.start]
-    const sizePx = data.sizes[i0] * zoom
-    if (sizePx >= 5) {
+    const s = data.sizes[data.order[node.start]]
+    if (s * zoom >= 5) {
       let best = Infinity
       for (let k = node.start; k < node.start + node.len; k++) {
         const i = data.order[k]
-        const dx = x - data.positions[i * 3]
-        const dy = y - data.positions[i * 3 + 1]
+        const dx = wx - data.positions[i * 3]
+        const dy = wy - screenY(data.positions[i * 3 + 1], data.positions[i * 3 + 2])
         const d = dx * dx + dy * dy
         if (d < best) {
           best = d
           person = i
         }
       }
-      const s = data.sizes[i0]
-      if (best > s * s * 0.6) person = null
+      const lim = Math.max(s * 0.8, 7 / zoom)
+      if (best > lim * lim) person = null
     }
   }
   return { node, person }
 }
 
-function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover, viewKey, zoomCmd }: Props & { setHover: (h: Hover) => void; hover: Hover; anchors: React.RefObject<Anchors> }) {
+interface Fit {
+  cy: number
+  h: number
+}
+
+function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover, viewKey, zoomCmd, fit }: Props & { setHover: (h: Hover) => void; hover: Hover; anchors: React.RefObject<Anchors>; fit: Fit }) {
   const controls = useRef<OrbitControlsImpl | null>(null)
   const { camera } = useThree()
   const last = useRef<string>('')
@@ -508,9 +530,11 @@ function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover
         <planeGeometry args={[400, 400]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      {data && <BubbleLayer data={data} hoverId={hover.node?.action ? hover.node.id : null} />}
-      {data && <DotLayer data={data} />}
-      {data && starred && <StarredLayer data={data} starred={starred} />}
+      <group rotation={[-TILT, 0, 0]}>
+        {data && <BubbleLayer data={data} hoverId={hover.node?.action ? hover.node.id : null} />}
+        {data && <DotLayer data={data} />}
+        {data && starred && <StarredLayer data={data} starred={starred} />}
+      </group>
       <OrbitControls
         ref={controls}
         enableRotate={false}
@@ -523,7 +547,7 @@ function Scene({ data, starred, interactive, onBubble, onSelect, setHover, hover
         enableDamping
         dampingFactor={0.12}
       />
-      <ViewRig controls={controls} viewKey={viewKey} zoomCmd={zoomCmd} />
+      <ViewRig controls={controls} viewKey={viewKey} zoomCmd={zoomCmd} fit={fit} />
     </>
   )
 }
@@ -545,15 +569,22 @@ export function Bubbles(props: Props) {
     while ((counts.get(d) ?? 0) === 1 && counts.has(d + 1)) d++
     return d
   }, [data])
-  const selectedPos = data && selected !== null && selected !== undefined && selected < data.n && data.sizes[selected] > 0 ? [data.positions[selected * 3], data.positions[selected * 3 + 1]] : null
+  const fit = useMemo<Fit>(() => {
+    let top = ROOT_R * TILT_COS
+    const bottom = -ROOT_R * TILT_COS
+    for (const n of data?.nodes ?? []) if (n.h) top = Math.max(top, screenY(n.y, n.h))
+    return { cy: +((top + bottom) / 2).toFixed(2), h: +(top - bottom).toFixed(2) }
+  }, [data])
+  const posOf = (i: number) => [data!.positions[i * 3], data!.positions[i * 3 + 1], data!.positions[i * 3 + 2]]
+  const selectedPos = data && selected !== null && selected !== undefined && selected < data.n && data.sizes[selected] > 0 ? posOf(selected) : null
   const hp = hover.person
-  const personPos = data && hp !== null && hp < data.n ? [data.positions[hp * 3], data.positions[hp * 3 + 1]] : null
+  const personPos = data && hp !== null && hp < data.n ? posOf(hp) : null
   const hn = hover.node
 
   return (
     <div className={className}>
       <Canvas orthographic camera={{ position: [0, 0, 50], zoom: 20, near: 0.1, far: 200 }} dpr={[1, 2]} gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}>
-        <Scene {...props} hover={hover} setHover={setHover} anchors={anchors} interactive={interactive} />
+        <Scene {...props} hover={hover} setHover={setHover} anchors={anchors} interactive={interactive} fit={fit} />
         <Projector anchors={anchors} />
       </Canvas>
 
@@ -562,13 +593,30 @@ export function Bubbles(props: Props) {
           // Цепочку единственных пузырей (после «проваливания») не подписываем — путь виден в хлебных крошках.
           if (n.depth < topDepth) return null
           const clickable = !!n.action && !!onBubble && interactive
-          const top = !n.leaf || n.len > 0
+          // Гора — подпись над вершиной с тонкой «выноской»; группа из групп — у переднего края своего эллипса.
+          const peak = n.leaf && n.len > 0
+          const chip = (
+            <button
+              type="button"
+              disabled={!clickable}
+              onClick={() => onBubble?.(n)}
+              className={`flex max-w-[180px] items-center gap-1 rounded-full border px-2 py-0.5 whitespace-nowrap backdrop-blur-sm transition-colors ${
+                n.depth === 1 ? 'text-[12px] font-bold' : 'text-[11px] font-semibold'
+              } ${clickable ? 'cursor-pointer border-white/15 bg-black/60 text-white/90 hover:border-white/50' : 'cursor-default border-white/5 bg-black/40 text-white/60'}`}
+            >
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: n.color }} />
+              <span className="truncate">{n.label}</span>
+              <span className="font-normal text-white/50 tabular-nums">{formatNumber(n.count)}</span>
+            </button>
+          )
           return (
             <Anchor
               key={n.id}
               id={n.id}
               x={n.x}
-              y={top ? n.y + n.r * 0.86 : n.y}
+              y={peak || n.leaf ? n.y : n.y - n.r * 0.97}
+              z={peak ? n.h : 0}
+              place={peak ? 'above' : 'center'}
               r={n.r}
               minPx={compact ? 46 : 38}
               pr={n.depth > topDepth && n.parent ? (radiusOf.get(n.parent) ?? 0) : 0}
@@ -576,25 +624,21 @@ export function Bubbles(props: Props) {
               anchors={anchors}
               interactive={clickable}
             >
-              <button
-                type="button"
-                disabled={!clickable}
-                onClick={() => onBubble?.(n)}
-                className={`flex max-w-[180px] items-center gap-1 rounded-full border px-2 py-0.5 whitespace-nowrap backdrop-blur-sm transition-colors ${
-                  n.depth === 1 ? 'text-[12px] font-bold' : 'text-[11px] font-semibold'
-                } ${clickable ? 'cursor-pointer border-white/15 bg-black/50 text-white/90 hover:border-white/50' : 'cursor-default border-white/5 bg-black/35 text-white/60'}`}
-              >
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: n.color }} />
-                <span className="truncate">{n.label}</span>
-                <span className="font-normal text-white/50 tabular-nums">{formatNumber(n.count)}</span>
-              </button>
+              {peak ? (
+                <div className="flex flex-col items-center">
+                  {chip}
+                  <span className="h-3 w-px bg-white/35" />
+                </div>
+              ) : (
+                chip
+              )}
             </Anchor>
           )
         })}
 
         {hn && hp === null && hn.depth > 0 && (
-          <Anchor id="__hover-node" x={hn.x} y={hn.y - hn.r * 0.2} anchors={anchors}>
-            <div className="rounded-xl border border-white/10 bg-panel-solid/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">
+          <Anchor id="__hover-node" x={hn.x} y={hn.y - hn.r} place="below" anchors={anchors}>
+            <div className="mt-2 rounded-xl border border-white/10 bg-panel-solid/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">
               <div className="font-semibold text-ink">{hn.label}</div>
               <div className="text-muted tabular-nums">
                 {formatNumber(hn.count)} чел. · {Math.round(hn.share * 100)}% {hn.depth > 1 ? 'от группы' : 'аудитории'}
@@ -604,12 +648,12 @@ export function Bubbles(props: Props) {
           </Anchor>
         )}
         {personPos && personTip && hp !== null && (
-          <Anchor id="__hover-person" x={personPos[0]} y={personPos[1]} anchors={anchors}>
+          <Anchor id="__hover-person" x={personPos[0]} y={personPos[1]} z={personPos[2]} anchors={anchors}>
             <div className="-translate-y-8 rounded-xl border border-white/10 bg-panel-solid/92 px-3 py-2 text-xs whitespace-nowrap shadow-xl backdrop-blur">{personTip(hp)}</div>
           </Anchor>
         )}
         {selectedPos && (
-          <Anchor id="__selected" x={selectedPos[0]} y={selectedPos[1]} anchors={anchors}>
+          <Anchor id="__selected" x={selectedPos[0]} y={selectedPos[1]} z={selectedPos[2]} anchors={anchors}>
             <div className="relative h-8 w-8">
               <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/70" />
               <span className="absolute inset-1.5 rounded-full border-2 border-white shadow-[0_0_18px_rgba(255,255,255,0.9)]" />

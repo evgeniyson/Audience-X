@@ -168,4 +168,4 @@ export const DEFAULT_FILTERS: Filters = {
 /** По каким признакам раскладывать аудиторию на пузыри. */
 export type BubbleDim = 'gender' | 'age' | 'city' | 'device' | 'activity' | 'relation' | 'occupation' | 'country'
 /** Чем раскрашивать точки-людей внутри пузырей. */
-export type DotColor = 'gender' | 'age' | 'city' | 'activity'
+export type DotColor = 'mono' | 'gender' | 'age' | 'city' | 'activity'

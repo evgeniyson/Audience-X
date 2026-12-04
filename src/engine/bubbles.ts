@@ -1,8 +1,8 @@
 /**
  * «Пузыри сегментов»: аудитория раскладывается на вложенные круги по выбранным признакам
  * (например, Пол → Возраст → Город), площадь круга = сколько людей подходит под фильтры.
- * Внутри конечных пузырей — сами люди: точки, уложенные спиралью-«подсолнухом».
- * Считается в Web Worker.
+ * Внутри конечных пузырей — сами люди: точки на склонах «горы». Чем больше людей в группе, тем выше вершина,
+ * а вся карта наклонена к зрителю и читается как точечный рельеф. Считается в Web Worker.
  */
 import { hierarchy, pack, type HierarchyCircularNode } from 'd3-hierarchy'
 import { AGE_MAX, type BubbleDim, type DeviceGroup, type DotColor, type Gender } from '../types'
@@ -29,6 +29,8 @@ export interface BubbleNode {
   count: number
   /** Доля от родителя, 0…1. */
   share: number
+  /** Высота вершины «горы» над землёй (только у конечных пузырей с людьми). */
+  h: number
   color: string
   action?: BubbleAction
   leaf: boolean
@@ -42,7 +44,7 @@ export interface BubbleData {
   matched: number
   levels: BubbleDim[]
   nodes: BubbleNode[]
-  /** Позиции людей (x, y, 0); у неподходящих — за краем, размер 0. */
+  /** Позиции людей (x, y — на земле, z — высота на склоне); у неподходящих — за краем, размер 0. */
   positions: Float32Array
   /** Диаметр точки в мировых единицах; 0 — человек скрыт. */
   sizes: Float32Array
@@ -53,8 +55,14 @@ export interface BubbleData {
 }
 
 export const ROOT_R = 10
+/** Наклон земли к зрителю: на экране y = y·cos + z·sin, круги становятся эллипсами, горы растут вверх. */
+export const TILT = (56 * Math.PI) / 180
+export const TILT_COS = Math.cos(TILT)
+export const TILT_SIN = Math.sin(TILT)
 const NO_AGE = 255
-const GOLDEN = Math.PI * (3 - Math.sqrt(5))
+/** Свет слева-спереди и направление на зрителя — в координатах земли. */
+const LIGHT = norm3(-0.66, -0.3, 0.69)
+const VIEW = [0, -TILT_SIN, TILT_COS]
 /** Категориальная палитра (тёмная тема): проверена на различимость. */
 const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263']
 const MUTED = '#5d5f65'
@@ -67,6 +75,85 @@ const ACTIVITY: Array<[string, number | undefined]> = [
   ['Давно', undefined],
   ['Нет данных', undefined],
 ]
+
+function norm3(x: number, y: number, z: number): [number, number, number] {
+  const l = Math.hypot(x, y, z) || 1
+  return [x / l, y / l, z / l]
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Высота вершины: пропорциональна радиусу пузыря (то есть √людей), с потолком, чтобы одна группа не упиралась в небо. */
+export const peakHeight = (r: number) => Math.min(r * 1.55, ROOT_R * 0.9)
+
+/**
+ * Рельеф одной группы: острая главная вершина в центре, хребты-«лепестки» по склонам и боковой пик.
+ * Форма детерминирована номером группы, поэтому при перерисовке горы не «прыгают».
+ */
+function mountain(R: number, H: number, seed: number) {
+  const p1 = noise(seed, 81) * Math.PI * 2
+  const p2 = noise(seed, 82) * Math.PI * 2
+  const a2 = noise(seed, 83) * Math.PI * 2
+  const lobes = 3 + Math.floor(noise(seed, 84) * 3)
+  const c2x = Math.cos(a2) * R * 0.46
+  const c2y = Math.sin(a2) * R * 0.46
+  const h2 = 0.42 + noise(seed, 85) * 0.22
+  const at = (dx: number, dy: number) => {
+    const t = Math.min(1, Math.hypot(dx, dy) / R)
+    const th = Math.atan2(dy, dx)
+    const ridge = 1 + 0.34 * Math.sin(lobes * th + p1) * t * (1 - t) * 4 + 0.1 * Math.sin((lobes * 2 + 1) * th + p2) * t
+    // массив с острой вершиной: у подножия склон пологий, к вершине круче
+    const main = (0.55 * Math.pow(1 - t, 1.25) + 0.45 * Math.pow(1 - t, 3.2)) * ridge
+    const t2 = Math.hypot(dx - c2x, dy - c2y) / (R * 0.5)
+    const side = t2 < 1 ? h2 * Math.pow(1 - t2, 1.7) * (1 - t * t) : 0
+    return H * Math.max(0, main, side)
+  }
+  const e = R * 0.015
+  /** Освещённость точки склона 0…1: свет, высота и «видимость» (задние склоны тусклее — их закрывает гора). */
+  const shade = (dx: number, dy: number, z: number) => {
+    const n = norm3(-(at(dx + e, dy) - z) / e, -(at(dx, dy + e) - z) / e, 1)
+    const diff = Math.max(0, n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2])
+    const facing = n[1] * VIEW[1] + n[2] * VIEW[2]
+    return (0.16 + 0.84 * Math.pow(diff, 1.3)) * (0.62 + 0.38 * (H ? z / H : 0)) * (0.3 + 0.7 * smooth(-0.1, 0.45, facing))
+  }
+  return { at, shade }
+}
+
+/**
+ * Для больших групп высоту и свет считаем один раз на сетке 64×64 и дальше берём билинейно —
+ * иначе на сотнях тысяч людей раскладка заметно тормозит.
+ */
+function terrain(R: number, H: number, seed: number, N: number) {
+  const m = mountain(R, H, seed)
+  if (N < 1500) return { z: m.at, light: m.shade }
+  const G = 64
+  const W = G + 1
+  const step = (2 * R) / G
+  const hz = new Float32Array(W * W)
+  const hs = new Float32Array(W * W)
+  for (let j = 0; j <= G; j++)
+    for (let i = 0; i <= G; i++) {
+      const x = -R + i * step
+      const y = -R + j * step
+      const z = m.at(x, y)
+      hz[j * W + i] = z
+      hs[j * W + i] = m.shade(x, y, z)
+    }
+  const lerp = (a: Float32Array, dx: number, dy: number) => {
+    const fx = Math.min(G - 1e-6, Math.max(0, (dx + R) / step))
+    const fy = Math.min(G - 1e-6, Math.max(0, (dy + R) / step))
+    const i = Math.floor(fx)
+    const j = Math.floor(fy)
+    const tx = fx - i
+    const ty = fy - j
+    const k = j * W + i
+    return (a[k] * (1 - tx) + a[k + 1] * tx) * (1 - ty) + (a[k + W] * (1 - tx) + a[k + W + 1] * tx) * ty
+  }
+  return { z: (dx: number, dy: number) => lerp(hz, dx, dy), light: (dx: number, dy: number) => lerp(hs, dx, dy) }
+}
 
 interface Group {
   label: string
@@ -229,6 +316,8 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
 
   const positions = new Float32Array(n * 3)
   const sizes = new Float32Array(n)
+  const shades = new Float32Array(n).fill(1)
+  let leafNo = 0
   const order = new Int32Array(matched.length)
   let cursor = 0
   const nodes: BubbleNode[] = []
@@ -258,6 +347,7 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
       label: depth === 0 ? 'Все' : (g?.label ?? ''),
       count: node.value ?? 0,
       share: node.parent && node.parent.value ? (node.value ?? 0) / node.parent.value : 1,
+      h: 0,
       color: '#6f7279',
       action: g?.action,
       leaf: !node.children,
@@ -267,17 +357,43 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
     if (!node.children && d.people && d.people.length) {
       const people = d.people.slice().sort((a, b) => sortKey(a) - sortKey(b) || a - b)
       const N = people.length
-      const R = node.r * 0.92
+      const R = node.r * 0.94
       const spacing = R * Math.sqrt(Math.PI / N)
       const size = Math.min(spacing * 0.92, node.r * 0.45)
+      const H = peakHeight(node.r)
+      const m = terrain(R, H, leafNo++ * 7919 + depth, N)
       bn.start = cursor
       bn.len = N
+      bn.h = H
       for (let k = 0; k < N; k++) {
         const i = people[k]
-        const rr = R * Math.sqrt((k + 0.5) / N)
-        const th = k * GOLDEN
-        positions[i * 3] = x + Math.cos(th) * rr
-        positions[i * 3 + 1] = y + Math.sin(th) * rr
+        // Радиус — по порядку сортировки (начало — у вершины), угол — случайный: получается «стиппл», а не спираль.
+        // Степень < 0,5 стягивает точки к вершине: гора плотная, подножие — редкое.
+        const rr = R * Math.pow((k + noise(i, 71)) / N, 0.62)
+        // Как в гравюре-стиппле, тень передаётся плотностью: из нескольких углов выбираем один
+        // с вероятностью, пропорциональной освещённости склона (взвешенная выборка u^(1/w)).
+        let dx = 0
+        let dy = 0
+        let z = 0
+        let best = -1
+        for (let c = 0; c < 3; c++) {
+          const th = noise(i, 72 + c) * Math.PI * 2
+          const cx = Math.cos(th) * rr
+          const cy = Math.sin(th) * rr
+          const cz = m.z(cx, cy)
+          const lit = m.light(cx, cy, cz)
+          const key = Math.pow(noise(i, 76 + c), 1 / (0.04 + lit * Math.sqrt(lit)))
+          if (key > best) {
+            best = key
+            dx = cx
+            dy = cy
+            z = cz
+            shades[i] = lit
+          }
+        }
+        positions[i * 3] = x + dx
+        positions[i * 3 + 1] = y + dy
+        positions[i * 3 + 2] = z
         sizes[i] = size
         order[cursor++] = i
       }
@@ -311,5 +427,12 @@ export function computeBubbles(s: AudienceStore, mask: Uint8Array | null, levels
   }
 
   const { colors, legend } = computeColors(s, color, nowMs)
+  for (let i = 0; i < n; i++) {
+    // Точки остаются яркими (иначе по одной их не видно), светотень в основном даёт плотность.
+    const k = 0.55 + 0.45 * shades[i]
+    colors[i * 3] *= k
+    colors[i * 3 + 1] *= k
+    colors[i * 3 + 2] *= k
+  }
   return { n, matched: matched.length, levels, nodes, positions, sizes, colors, order, legend }
 }

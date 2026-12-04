@@ -312,12 +312,14 @@ export const GROUPINGS: Array<{
   },
 ]
 export const COLORS: Array<[DotColor, string]> = [
+  ['mono', 'Белые'],
   ['gender', 'Пол'],
   ['age', 'Возраст'],
   ['city', 'Город'],
   ['activity', 'Активность'],
 ]
 export const DOT_HINT: Record<DotColor, string> = {
+  mono: 'чем больше людей в группе, тем выше её гора',
   gender: 'точки сгруппированы по полу, внутри — по возрасту',
   age: 'в центре пузыря — младше, у края — старше',
   city: 'точки сгруппированы по городам',
@@ -535,7 +537,7 @@ export function BubblesView({ result, compact }: { result: FilterResult | null; 
                 <div className="mb-2">
                   <LegendView legend={bubbles.legend} />
                 </div>
-                Размер пузыря — сколько людей. Точки — люди: {DOT_HINT[dotColor]}. Нажмите на пузырь, чтобы провалиться внутрь и отфильтровать. Колесо — приблизить, клик по точке — профиль.
+                Размер круга и высота горы — сколько людей. Точки — люди: {DOT_HINT[dotColor]}. Нажмите на пузырь, чтобы провалиться внутрь и отфильтровать. Колесо — приблизить, клик по точке — профиль.
               </div>
             </div>
           )}

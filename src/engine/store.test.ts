@@ -109,6 +109,10 @@ describe('AudienceStore', () => {
     expect(women.action).toEqual({ dim: 'gender', value: 'female' })
     const msk = b.nodes.find((x) => x.parent === women.id && x.label === 'Москва')!
     expect(msk.leaf).toBe(true)
+    // высота горы растёт с размером группы, у групп из групп своей горы нет
+    const solo = b.nodes.find((x) => x.leaf && x.len === 1)!
+    expect(msk.h).toBeGreaterThan(solo.h)
+    expect(women.h).toBe(0)
     expect(msk.len).toBe(2)
     // каждый подходящий человек — внутри своего конечного пузыря
     for (const leaf of b.nodes.filter((x) => x.leaf)) {
@@ -118,6 +122,9 @@ describe('AudienceStore', () => {
         const dy = b.positions[i * 3 + 1] - leaf.y
         expect(Math.hypot(dx, dy)).toBeLessThanOrEqual(leaf.r)
         expect(b.sizes[i]).toBeGreaterThan(0)
+        // человек стоит на склоне своей горы: не ниже земли и не выше вершины
+        expect(b.positions[i * 3 + 2]).toBeGreaterThanOrEqual(0)
+        expect(b.positions[i * 3 + 2]).toBeLessThanOrEqual(leaf.h + 1e-6)
       }
     }
     // фильтр — пузыри перестраиваются, неподходящие скрыты
